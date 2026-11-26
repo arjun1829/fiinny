@@ -15,6 +15,10 @@ export function resolveTemplateLanguage(template: WaTemplate): string {
     case "order_tracking_link":
     case "enquiry_hindi":
       return "hi";
+    case "yearly_offer_past_subscribers":
+    case "first_offer_never_subscribed":
+      // Marketing campaign templates — approved in Meta under English.
+      return "en";
     default:
       return "mr";
   }
@@ -287,6 +291,48 @@ export function resolveTemplateComponents(
           p("seats"),
         ),
       ];
+
+    case "yearly_offer_past_subscribers":
+    case "first_offer_never_subscribed": {
+      // Admin Marketing campaign (English) — sent in bulk from
+      // /admin/whatsapp/templates. Verified button layout from the approved
+      // Meta templates:
+      //   HEADER  : VIDEO. Preferred source is the uploaded media ID in the
+      //             WA_FIRST90_HEADER_ID secret (same pattern as the navratri /
+      //             reel image headers — declared in wa-dispatch.ts secrets[]).
+      //             Media IDs expire after ~30d unused, so re-upload and reset
+      //             the secret when that happens; an HTTPS link
+      //             (payload.videoUrl → WA_CAMPAIGN_OFFER_VIDEO_URL) is kept as
+      //             a fallback for when the secret is not configured.
+      //   BODY    : exactly ONE variable {{1}} = recipient name.
+      //   BUTTON 0: copy_code — copies the coupon (FIRST90). Needs a component
+      //             with a coupon_code parameter.
+      //   BUTTON 1: static URL (https://krishidukan.com/subscription) — NO URL
+      //             variable, so NO button component is sent for it.
+      // Button index 0 must match the copy-code button's position in Meta; if
+      // Meta returns 132012 the index/layout here is wrong — fix it to match.
+      const headerMediaId = process.env.WA_FIRST90_HEADER_ID;
+      const videoLink = p("videoUrl") || process.env.WA_CAMPAIGN_OFFER_VIDEO_URL || "";
+      const videoParam = headerMediaId
+        ? { type: "video" as const, video: { id: headerMediaId } }
+        : videoLink
+        ? { type: "video" as const, video: { link: videoLink } }
+        : null;
+      if (!videoParam) {
+        throw new Error(
+          "Campaign video header missing — set the WA_FIRST90_HEADER_ID secret " +
+            "(uploaded media ID), or an HTTPS link via settings/waCampaigns.offerVideoUrl " +
+            "(payload.videoUrl) / WA_CAMPAIGN_OFFER_VIDEO_URL.",
+        );
+      }
+      const couponCode = p("couponCode") || "FIRST90";
+      const name = p("name") || p("businessName") || p("shopName") || "दुकानदार";
+      return [
+        { type: "header", parameters: [videoParam] },
+        body(name),
+        { type: "button", sub_type: "copy_code", index: 0, parameters: [{ type: "coupon_code", coupon_code: couponCode }] },
+      ];
+    }
 
     case "generic":
     default:

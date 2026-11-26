@@ -33,6 +33,9 @@ const WA_REEL_PROMO_HEADER_ID  = defineSecret("WA_REEL_PROMO_HEADER_ID");
 // Navratri campaign header images — one media ID per offer (free / paid).
 const WA_NAVRATRI_FREE_HEADER_ID = defineSecret("WA_NAVRATRI_FREE_HEADER_ID");
 const WA_NAVRATRI_PAID_HEADER_ID = defineSecret("WA_NAVRATRI_PAID_HEADER_ID");
+// FIRST90 marketing-campaign VIDEO header media ID (yearly_offer_past_subscribers
+// + first_offer_never_subscribed). Uploaded once to the WhatsApp Media API.
+const WA_FIRST90_HEADER_ID = defineSecret("WA_FIRST90_HEADER_ID");
 
 
 /**
@@ -44,7 +47,7 @@ export const sendWaNotification = onDocumentCreated(
   {
     document: "waNotifications/{id}",
     region: REGION,
-    secrets: [WA_ACCESS_TOKEN, WA_PHONE_NUMBER_ID, WA_WABA_ID, WA_TEST_ACCESS_TOKEN, WA_TEST_PHONE_NUMBER_ID, WA_REEL_PROMO_HEADER_ID, WA_NAVRATRI_FREE_HEADER_ID, WA_NAVRATRI_PAID_HEADER_ID],
+    secrets: [WA_ACCESS_TOKEN, WA_PHONE_NUMBER_ID, WA_WABA_ID, WA_TEST_ACCESS_TOKEN, WA_TEST_PHONE_NUMBER_ID, WA_REEL_PROMO_HEADER_ID, WA_NAVRATRI_FREE_HEADER_ID, WA_NAVRATRI_PAID_HEADER_ID, WA_FIRST90_HEADER_ID],
   },
   async (event) => {
     await processSingleNotification(event.params.id);
@@ -61,7 +64,7 @@ export const retryWaNotifications = onSchedule(
     region: REGION,
     timeoutSeconds: 120,
     memory: "256MiB",
-    secrets: [WA_ACCESS_TOKEN, WA_PHONE_NUMBER_ID, WA_WABA_ID, WA_TEST_ACCESS_TOKEN, WA_TEST_PHONE_NUMBER_ID, WA_REEL_PROMO_HEADER_ID, WA_NAVRATRI_FREE_HEADER_ID, WA_NAVRATRI_PAID_HEADER_ID],
+    secrets: [WA_ACCESS_TOKEN, WA_PHONE_NUMBER_ID, WA_WABA_ID, WA_TEST_ACCESS_TOKEN, WA_TEST_PHONE_NUMBER_ID, WA_REEL_PROMO_HEADER_ID, WA_NAVRATRI_FREE_HEADER_ID, WA_NAVRATRI_PAID_HEADER_ID, WA_FIRST90_HEADER_ID],
   },
   async () => {
     try {
