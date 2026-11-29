@@ -153,7 +153,7 @@ export type RetailerProfile = {
 import { MarketplaceProduct } from '../types/product';
 import type { CartItem, OrderDoc, OrderItem, OrderStatus, SellerType, StatusHistoryEntry } from '../types/order';
 import { CARDS_COLLECTION, cardToProduct } from './lib/marketplace-cards';
-import { STORE_DIRECTORY, sourcesFromDirectory, type StoreSources } from './lib/store-directory';
+import { STORE_DIRECTORY, checkoutOnlineDelivery, sourcesFromDirectory, type StoreSources } from './lib/store-directory';
 import { MergedPager, type PagerStream } from './lib/merged-pager';
 
 export async function saveRetailerApplication(payload: RetailerApplication) {
@@ -548,9 +548,20 @@ export async function fetchStores(): Promise<Store[]> {
       }
     }
 
+    // Online delivery as checkout reads it (lib/store-directory.ts): the record
+    // kept above can be an old duplicate without the flag, which made "Buy
+    // now" say no store delivers while checkout would take the order.
+    const onlineFlag = checkoutOnlineDelivery({
+      profiles: profilesSnap ?? { docs: [] },
+      retailers: retailersSnapshot,
+      manufacturers: manufacturersSnapshot,
+    });
+
     // Attach ratings computed from storeReviews, keyed by the store's phone
-    return Array.from(globalMap.values()).map((entry) => {
-      const phone = entry.phone || (/^\+?\d{10,13}$/.test(entry.id) ? entry.id : '');
+    return Array.from(globalMap.values()).map((merged) => {
+      const phone = merged.phone || (/^\+?\d{10,13}$/.test(merged.id) ? merged.id : '');
+      const online = phone ? onlineFlag(phone) : null;
+      const entry = online === null || online === merged.onlineDelivery ? merged : { ...merged, onlineDelivery: online };
       const slug = phone ? manufacturerSlugByPhone.get(phone) : undefined;
       const agg = phone ? storeRatingAgg.get(phone) : undefined;
       const withSlug = slug ? { ...entry, slug } : entry;

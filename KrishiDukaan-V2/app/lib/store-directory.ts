@@ -53,3 +53,47 @@ export function sourcesFromDirectory(chunkDocs: Chunk[]): StoreSources {
     ratings,
   };
 }
+
+/**
+ * A store's online-delivery switch, read the way checkout reads it
+ * (fetchStoreOnlineDeliveryAdmin in app/api/payment/create-cart-order):
+ * profiles/{phone} when it holds a boolean, else retailers/{phone}, else
+ * manufacturers/{phone}, else the first legacy retailer whose `phone` field is
+ * the number (+91 form first, then 10 digits). Returns null when none of those
+ * records exists, so the caller keeps its own value. (Checkout also reads
+ * users/{phone} after profiles; that collection isn't in the directory.)
+ *
+ * Why: a seller can have several records for one phone, e.g. an old
+ * UID-keyed retailers doc with no onlineDelivery field next to the
+ * phone-keyed one that has it on. fetchStores keeps ONE record per phone,
+ * and on a score tie it kept the old one, so the site showed the seller as
+ * not delivering ("No store currently offers online ordering") while
+ * checkout would have accepted the order. Taking the flag from the same
+ * records checkout uses keeps the two in agreement.
+ */
+export function checkoutOnlineDelivery(
+  sources: Pick<StoreSources, "profiles" | "retailers" | "manufacturers">,
+): (phone: string | undefined | null) => boolean | null {
+  const byId = (snap: DirectorySnapshot) => new Map(snap.docs.map((d) => [d.id, d.data()]));
+  const profiles = byId(sources.profiles);
+  const retailers = byId(sources.retailers);
+  const manufacturers = byId(sources.manufacturers);
+  const legacyByPhone = new Map<string, Record<string, any>>();
+  for (const d of sources.retailers.docs) {
+    const phone = String(d.data().phone ?? "").trim();
+    if (phone && !legacyByPhone.has(phone)) legacyByPhone.set(phone, d.data());
+  }
+  return (raw) => {
+    const phone = String(raw ?? "").trim();
+    if (!phone) return null;
+    const profile = profiles.get(phone);
+    if (profile && typeof profile.onlineDelivery === "boolean") return profile.onlineDelivery;
+    const retailer = retailers.get(phone);
+    if (retailer) return !!retailer.onlineDelivery;
+    const manufacturer = manufacturers.get(phone);
+    if (manufacturer) return !!manufacturer.onlineDelivery;
+    const legacy = legacyByPhone.get(phone) ?? legacyByPhone.get(phone.replace(/^\+91/, ""));
+    if (legacy) return !!legacy.onlineDelivery;
+    return null;
+  };
+}
