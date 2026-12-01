@@ -523,6 +523,24 @@ service cloud.firestore {
       allow write: if request.auth != null && isMasterTenant() && isAdminOrAnalyst();
     }
 
+    // Invoice Designer — business-specific per-paper-size invoice layouts.
+    // Read mirrors invoice_templates; only admin/analyst edit the working doc.
+    match /invoiceDesigns/{designId} {
+      allow read:  if request.auth != null && isMasterTenant() &&
+        (isAdminOrAnalyst() || isShopkeeper() || isSales());
+      allow write: if request.auth != null && isMasterTenant() && isAdminOrAnalyst();
+
+      // Published version snapshots are append-only so historical invoices
+      // render immutably: admin/analyst may create a new version, but no one
+      // may update or delete an existing one.
+      match /versions/{versionId} {
+        allow read:   if request.auth != null && isMasterTenant() &&
+          (isAdminOrAnalyst() || isShopkeeper() || isSales());
+        allow create: if request.auth != null && isMasterTenant() && isAdminOrAnalyst();
+        allow update, delete: if false;
+      }
+    }
+
     // Finance — Cloud Function-owned ledger (write: false for clients).
     match /glAccounts/{acctId}  { allow read: if request.auth != null && isMasterTenant() && isAdminOrAnalyst(); allow write: if false; }
     match /journalEntries/{entryId} { allow read: if request.auth != null && isMasterTenant() && isAdminOrAnalyst(); allow write: if false; }
@@ -877,6 +895,24 @@ service cloud.firestore {
         allow read: if request.auth != null && isTenantMember(tenantId) &&
           (isAdminOrAnalyst() || isShopkeeper() || isSales());
         allow write: if request.auth != null && isTenantMember(tenantId) && isAdminOrAnalyst();
+      }
+
+      // Invoice Designer — business-specific per-paper-size invoice layouts.
+      // Read mirrors invoice_templates; only admin/analyst edit the working doc.
+      match /invoiceDesigns/{designId} {
+        allow read: if request.auth != null && isTenantMember(tenantId) &&
+          (isAdminOrAnalyst() || isShopkeeper() || isSales());
+        allow write: if request.auth != null && isTenantMember(tenantId) && isAdminOrAnalyst();
+
+        // Published version snapshots are append-only so historical invoices
+        // render immutably: admin/analyst may create a new version, but no one
+        // may update or delete an existing one.
+        match /versions/{versionId} {
+          allow read: if request.auth != null && isTenantMember(tenantId) &&
+            (isAdminOrAnalyst() || isShopkeeper() || isSales());
+          allow create: if request.auth != null && isTenantMember(tenantId) && isAdminOrAnalyst();
+          allow update, delete: if false;
+        }
       }
 
       // ── Finance operations (HighRadius-style O2C + S2P) ───────────────────

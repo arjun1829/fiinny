@@ -26,6 +26,9 @@ import { useColumnLayout } from '../hooks/useColumnLayout';
 interface Product {
   id: string;
   productNumber?: string;
+  // HSN Code — optional, stored as a string to preserve leading zeros.
+  // Independent of productNumber (SKU); never auto-derived from it.
+  hsnCode?: string;
   name: string;
   type?: string;         // Category (predefined or free-text "Others" value)
   mfgCompany?: string;   // Manufacturer
@@ -93,6 +96,9 @@ const daysUntil = (dateStr: string) => {
 // table's own columns fully round-trip through export → template → upload).
 const CSV_COLS = [
   { field: 'productNumber', header: 'SKU', num: false },
+  // HSN Code — num:false so the raw string (and any leading zeros) round-trips
+  // through export/template/upload unchanged.
+  { field: 'hsnCode', header: 'HSN Code', num: false },
   { field: 'name', header: 'Product Name', num: false },
   { field: 'type', header: 'Category', num: false },
   { field: 'mfgCompany', header: 'Manufacturer', num: false },
@@ -141,7 +147,7 @@ const IMAGE_QUALITY_MIN = 0.5;
 const IMAGE_STORAGE_FOLDER = 'product-images';
 
 const emptyForm = () => ({
-  productNumber: '', name: '', type: '', otherType: '', mfgCompany: '', description: '',
+  productNumber: '', hsnCode: '', name: '', type: '', otherType: '', mfgCompany: '', description: '',
   unitSize: 1, unit: 'pcs' as string,
   gstPct: 5, customGst: false, customGstValue: '',
   maxRetailPrice: 0, retailerPrice: 0, purchasePrice: 0, sellingPrice: 0,
@@ -348,6 +354,7 @@ export default function RateSheetPage() {
       const isCustomGst = product.gstPct != null && !GST_OPTIONS.includes(product.gstPct);
       setFormData({
         productNumber: product.productNumber || '',
+        hsnCode: product.hsnCode || '',
         name: product.name,
         type: isKnownCategory ? (product.type || '') : 'Others',
         otherType: isKnownCategory ? '' : (product.type || ''),
@@ -537,6 +544,9 @@ export default function RateSheetPage() {
 
     const data: Record<string, unknown> = {
       productNumber: formData.productNumber,
+      // Trim whitespace; keep as a string so leading zeros survive. Writing ''
+      // when cleared lets users remove a previously-saved HSN Code.
+      hsnCode: formData.hsnCode.trim(),
       name: formData.name,
       type: resolvedType,
       mfgCompany: formData.mfgCompany,
@@ -647,7 +657,7 @@ export default function RateSheetPage() {
   const handleDownloadTemplate = () => {
     const row: Record<string, unknown> = {};
     CSV_COLS.forEach(c => { row[c.header] = c.num ? 0 : ''; });
-    row['SKU'] = 'KA-001'; row['Product Name'] = 'Sample Product'; row['Category'] = 'Insecticide';
+    row['SKU'] = 'KA-001'; row['HSN Code'] = '3808'; row['Product Name'] = 'Sample Product'; row['Category'] = 'Insecticide';
     row['Manufacturer'] = 'Sample Agro Ltd'; row['Batch No.'] = 'B2024-01';
     row['Unit Size'] = 500; row['Unit Measure'] = 'ml';
     row['GST %'] = 18; row['MRP'] = 120; row['Sales Rate'] = 100; row['Stock'] = 0;
@@ -751,6 +761,7 @@ export default function RateSheetPage() {
       if (q && !(
         p.name.toLowerCase().includes(q) ||
         (p.productNumber || '').toLowerCase().includes(q) ||
+        (p.hsnCode || '').toLowerCase().includes(q) ||
         (p.mfgCompany || '').toLowerCase().includes(q) ||
         (p.type || '').toLowerCase().includes(q)
       )) return false;
@@ -971,6 +982,7 @@ export default function RateSheetPage() {
           <td key={key} style={{ ...tdBase, whiteSpace: 'normal', overflow: 'visible', textOverflow: 'clip' }}>
             <div style={{ fontWeight: 600, color: 'var(--text-primary)', whiteSpace: 'normal', wordBreak: 'break-word' }}>{p.name}</div>
             {p.productNumber && <div style={{ fontSize: '0.72rem', color: 'var(--text-tertiary)' }}>{p.productNumber}</div>}
+            {p.hsnCode && <div style={{ fontSize: '0.72rem', color: 'var(--text-tertiary)' }}>HSN: {p.hsnCode}</div>}
           </td>
         );
       case 'category':
@@ -1195,6 +1207,12 @@ export default function RateSheetPage() {
                       <div style={{ width: 110, flexShrink: 0 }}>
                         <label className="input-label">SKU / Product No.</label>
                         <input className="input-field field-sm" value={formData.productNumber} onChange={e => set({ productNumber: e.target.value })} placeholder="KA-001" />
+                      </div>
+                      <div style={{ width: 110, flexShrink: 0 }}>
+                        <label className="input-label">HSN Code</label>
+                        {/* Optional. Digits only so leading zeros are preserved and no
+                            SKU value is ever auto-copied here. */}
+                        <input className="input-field field-sm" inputMode="numeric" value={formData.hsnCode} onChange={e => set({ hsnCode: e.target.value.replace(/[^0-9]/g, '') })} placeholder="e.g. 3808" />
                       </div>
                       <div style={{ flex: '1 1 220px', minWidth: 160 }}>
                         <label className="input-label">Product Name *</label>
