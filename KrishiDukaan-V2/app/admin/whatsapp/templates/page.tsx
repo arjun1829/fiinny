@@ -5,8 +5,9 @@ import { auth, db, resolveWaUserByPhone } from "../../../firebase";
 import { WaSubNav } from "../_components/wa-sub-nav";
 import {
   AlertTriangle, CheckCircle, XCircle, Send, Search, Loader2,
-  ChevronDown, Building2, Calendar, Clock, RefreshCw,
+  ChevronDown, Building2, Calendar, Clock, RefreshCw, Users, UserX, Upload, FileDown,
 } from "lucide-react";
+import * as XLSX from "xlsx";
 import Link from "next/link";
 import { cn } from "../../../dashboard/_lib/cn";
 import { PendingSignupPanel, type PendingPanelManufacturer } from "../../_components/pending-signup-panel";
@@ -16,6 +17,14 @@ import { fetchActiveSubscriptions, fetchSellers, fetchUsersByRoles } from "../..
 import { getDocsByIds, getDocsWhereIn } from "../../../lib/firestore-by-ids";
 import { subscriptionPlanLabel } from "../../../lib/pricing";
 import { collection, doc, getDocs, query, where, serverTimestamp, writeBatch } from "firebase/firestore";
+import {
+  cleanPhoneBatch, rejectReasonLabel, type PhoneCleanupResult,
+} from "../../../lib/wa/phone-cleanup";
+import {
+  buildEverSubscribedKeys, selectUnsubscribed,
+  type AudienceSubscription, type AudienceUser,
+} from "../../../lib/wa/campaign-audience";
+import { NAME_FALLBACK, type CampaignTemplateId } from "../../../lib/wa/campaigns";
 
 // ─── Shared helpers ────────────────────────────────────────────────────────────
 
@@ -49,6 +58,8 @@ type TemplateId =
   | "app_update"
   | "navratri_offer_free"
   | "navratri_offer_paid"
+  | "yearly_offer_past_subscribers"
+  | "first_offer_never_subscribed"
   | "reel_promo_hindi";
 
 /**
@@ -104,14 +115,27 @@ const TEMPLATES: { id: TemplateId; label: string; description: string; abandoned
     description: "Ask retailers, manufacturers or customers to update the app. Marketing template — billed per message.",
   },
   {
+    id: "yearly_offer_past_subscribers",
+    label: "Yearly Offer — Past Subscribers (Marketing)",
+    description: "Offer to retailers/manufacturers who have subscribed before (active or expired). Video + FIRST90 copy-code button. Marketing — billed per message.",
+  },
+  {
+    id: "first_offer_never_subscribed",
+    label: "First Offer — Never Subscribed (Marketing)",
+    description: "Offer to retailer/manufacturer accounts that have never subscribed. Video + FIRST90 copy-code button. Marketing — billed per message.",
+  },
+  // ── Abandoned campaigns — kept for reference, pinned to the bottom of the list ──
+  {
     id: "navratri_offer_free",
-    label: "Navratri Offer — Free (Marketing)",
-    description: "Navratri Hindi promotion for retailers WITHOUT an active paid subscription. Advertises extra product slots. Marketing template — billed per message. Sending does not grant seats.",
+    label: "Navratri Offer — Free (Marketing) [ABANDONED]",
+    description: "⛔ Campaign abandoned — do not send. Implementation preserved for future reference.",
+    abandoned: true,
   },
   {
     id: "navratri_offer_paid",
-    label: "Navratri Offer — Paid (Marketing)",
-    description: "Navratri Hindi promotion for retailers WITH an active paid subscription. Advertises extra product slots. Marketing template — billed per message. Sending does not grant seats.",
+    label: "Navratri Offer — Paid (Marketing) [ABANDONED]",
+    description: "⛔ Campaign abandoned — do not send. Implementation preserved for future reference.",
+    abandoned: true,
   },
   {
     id: "reel_promo_hindi",
@@ -4872,6 +4896,476 @@ function NavratriPromotionFlow({ variant }: { variant: NavratriVariant }) {
 
 // ─── Page ─────────────────────────────────────────────────────────────────────
 
+// ─── Marketing Offer flow (yearly_offer_past_subscribers / first_offer_never_subscribed) ──
+//
+// Reuses the existing WhatsApp send path: it POSTs to /api/wa/offer-campaign,
+// which sends through the existing provider and logs to waNotifications. No new
+// queue / campaign collection. Three audiences: existing subscribers (reuses the
+// active-subscriptions + sellers data helpers), never-subscribed accounts, and a
+// CSV/XLSX upload. Phone numbers are normalised + de-duplicated client-side for
+// the preview and again server-side on send.
+
+type OfferAudience = "subscribers" | "unsubscribed" | "upload";
+type OfferStep = "select" | "confirm" | "sending" | "done";
+
+interface OfferRow { key: string; phone: string; name: string; role: string }
+interface OfferSendResult { phone: string; name: string; ok: boolean; metaMessageId?: string; error?: string }
+
+const OFFER_CHUNK = 200;
+
+function MarketingOfferFlow({ template }: { template: CampaignTemplateId }) {
+  const [audience, setAudience] = useState<OfferAudience>(
+    template === "first_offer_never_subscribed" ? "unsubscribed" : "subscribers",
+  );
+  const [roleFilter, setRoleFilter] = useState<"all" | "retailer" | "manufacturer">("all");
+  const [search, setSearch] = useState("");
+
+  const [loading, setLoading] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [subscriberRows, setSubscriberRows] = useState<OfferRow[]>([]);
+  const [unsubRows, setUnsubRows] = useState<OfferRow[]>([]);
+  // Selection is opt-IN: nothing is selected until the admin ticks rows (or
+  // "select all"). So a freshly loaded audience shows "0 selected of N".
+  const [selectedKeys, setSelectedKeys] = useState<Set<string>>(new Set());
+
+  const [uploadResult, setUploadResult] = useState<PhoneCleanupResult | null>(null);
+  const [uploadError, setUploadError] = useState<string | null>(null);
+  const fileRef = useRef<HTMLInputElement>(null);
+
+  const [step, setStep] = useState<OfferStep>("select");
+  const [progress, setProgress] = useState({ processed: 0, total: 0, sent: 0, failed: 0 });
+  const [results, setResults] = useState<OfferSendResult[]>([]);
+  const sendingRef = useRef(false);
+
+  const loadedSubsRef = useRef(false);
+  const loadedUnsubRef = useRef(false);
+
+  // ── Audience loaders (lazy, once per audience) ────────────────────────────
+  const loadSubscribers = useCallback(async () => {
+    setLoading(true); setLoadError(null);
+    try {
+      const subs = await fetchActiveSubscriptions();
+      const owners = await getDocsByIds(db, "users", subs.map((s) => String(s.ownerPhone || s.ownerId || "")));
+      const users = Array.from(owners, ([id, data]) => ({ id, ...data })) as any[];
+      const seen = new Set<string>();
+      const rows: OfferRow[] = [];
+      for (const s of subs) {
+        const phone: string = s.ownerPhone || s.ownerId || "";
+        if (!phone || seen.has(phone)) continue;
+        seen.add(phone);
+        const u = users.find((x) => x.id === phone || x.uid === phone || x.phone === phone);
+        rows.push({
+          key: phone,
+          phone,
+          name: u?.name || u?.ownerName || u?.businessName || u?.shopName || "",
+          role: String(u?.role ?? ""),
+        });
+      }
+      rows.sort((a, b) => (a.name || a.phone).localeCompare(b.name || b.phone));
+      setSubscriberRows(rows);
+    } catch (e) {
+      setLoadError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  const loadUnsubscribed = useCallback(async () => {
+    setLoading(true); setLoadError(null);
+    try {
+      const [sellers, subSnap] = await Promise.all([
+        fetchSellers(),
+        getDocs(collection(db, "subscriptions")),
+      ]);
+      const everKeys = buildEverSubscribedKeys(subSnap.docs.map((d) => d.data() as AudienceSubscription));
+      const rows = selectUnsubscribed(sellers as AudienceUser[], everKeys).map((u) => ({
+        key: u.id,
+        phone: String(u.phone || u.id || ""),
+        name: u.displayName || "",
+        role: String(u.role ?? ""),
+      }));
+      rows.sort((a, b) => (a.name || a.phone).localeCompare(b.name || b.phone));
+      setUnsubRows(rows);
+    } catch (e) {
+      setLoadError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (audience === "subscribers" && !loadedSubsRef.current) { loadedSubsRef.current = true; void loadSubscribers(); }
+    if (audience === "unsubscribed" && !loadedUnsubRef.current) { loadedUnsubRef.current = true; void loadUnsubscribed(); }
+  }, [audience, loadSubscribers, loadUnsubscribed]);
+
+  // ── File upload ────────────────────────────────────────────────────────────
+  async function handleFile(file: File) {
+    setUploadError(null); setUploadResult(null);
+    const name = file.name.toLowerCase();
+    if (!name.endsWith(".csv") && !name.endsWith(".xlsx") && !name.endsWith(".xls")) {
+      setUploadError("Only .csv and .xlsx files are accepted."); return;
+    }
+    if (file.size > 5 * 1024 * 1024) { setUploadError("File is too large (max 5 MB)."); return; }
+    try {
+      const wb = XLSX.read(await file.arrayBuffer(), { type: "array" });
+      const sheet = wb.Sheets[wb.SheetNames[0]];
+      const grid = XLSX.utils.sheet_to_json<unknown[]>(sheet, { header: 1, raw: false, defval: "" });
+      if (grid.length > 10_001) { setUploadError("Too many rows (max 10,000)."); return; }
+      const firstDigits = String(grid[0]?.[0] ?? "").replace(/\D/g, "");
+      const dataRows = firstDigits.length < 10 ? grid.slice(1) : grid; // skip a header row
+      const parsed = dataRows
+        .filter((r) => r && String(r[0] ?? "").trim() !== "")
+        .map((r) => ({ raw: String(r[0] ?? ""), name: r[1] != null ? String(r[1]) : undefined }));
+      setUploadResult(cleanPhoneBatch(parsed, NAME_FALLBACK));
+    } catch (e) {
+      setUploadError(`Could not read the file: ${e instanceof Error ? e.message : String(e)}`);
+    }
+  }
+
+  function downloadRejected() {
+    if (!uploadResult) return;
+    const rows = [["raw_value", "reason"], ...uploadResult.rejected.map((r) => [r.raw, rejectReasonLabel(r.reason)])];
+    const csv = rows.map((r) => r.map((v) => `"${String(v).replace(/"/g, '""')}"`).join(",")).join("\n");
+    const url = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8;" }));
+    const a = document.createElement("a"); a.href = url; a.download = "rejected-rows.csv"; a.click();
+    URL.revokeObjectURL(url);
+  }
+
+  // ── Recipient resolution ─────────────────────────────────────────────────────
+  const activeRows = audience === "subscribers"
+    ? subscriberRows.filter((r) => roleFilter === "all" || r.role === roleFilter)
+    : audience === "unsubscribed"
+    ? unsubRows.filter((r) => roleFilter === "all" || r.role === roleFilter)
+    : [];
+  const selectedRows = activeRows.filter((r) => selectedKeys.has(r.key));
+
+  // Search narrows the VISIBLE rows only (by name or number) — selection and the
+  // recipient count still cover the whole role-filtered set, same as the other
+  // marketing flows on this page.
+  const visibleRows = (() => {
+    const q = search.trim().toLowerCase();
+    if (!q) return activeRows;
+    const qDigits = q.replace(/\D/g, "");
+    return activeRows.filter((r) =>
+      r.name.toLowerCase().includes(q) ||
+      (qDigits.length > 0 && r.phone.replace(/\D/g, "").includes(qDigits)),
+    );
+  })();
+
+  // Final, de-duplicated + validated recipient list (what actually gets sent).
+  const finalRecipients = (() => {
+    const src = audience === "upload"
+      ? (uploadResult?.cleaned ?? []).map((c) => ({ raw: c.wa, name: c.name }))
+      : selectedRows.map((r) => ({ raw: r.phone, name: r.name || NAME_FALLBACK }));
+    return cleanPhoneBatch(src, NAME_FALLBACK).cleaned.map((c) => ({ phone: c.wa, name: c.name }));
+  })();
+  const recipientCount = finalRecipients.length;
+  const estimatedCost = recipientCount * MARKETING_MSG_COST_INR;
+
+  const toggle = (key: string) =>
+    setSelectedKeys((prev) => { const n = new Set(prev); if (n.has(key)) n.delete(key); else n.add(key); return n; });
+
+  // Select-all / deselect-all operates over the currently VISIBLE rows (so it
+  // respects the search filter), same as the other flows' master checkbox.
+  const allVisibleSelected = visibleRows.length > 0 && visibleRows.every((r) => selectedKeys.has(r.key));
+  const toggleAllVisible = () =>
+    setSelectedKeys((prev) => {
+      const n = new Set(prev);
+      if (allVisibleSelected) for (const r of visibleRows) n.delete(r.key);
+      else for (const r of visibleRows) n.add(r.key);
+      return n;
+    });
+  const masterRef = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    const el = masterRef.current;
+    if (!el) return;
+    const total = visibleRows.length;
+    const sel = visibleRows.filter((r) => selectedKeys.has(r.key)).length;
+    el.checked = total > 0 && sel === total;
+    el.indeterminate = sel > 0 && sel < total;
+  }, [visibleRows, selectedKeys]);
+
+  // ── Send (chunked, throttled server-side) ─────────────────────────────────────
+  async function handleSend() {
+    if (sendingRef.current || recipientCount === 0) return;
+    sendingRef.current = true;
+    setStep("sending");
+    setProgress({ processed: 0, total: recipientCount, sent: 0, failed: 0 });
+    const all: OfferSendResult[] = [];
+    try {
+      const token = await auth.currentUser?.getIdToken();
+      for (let i = 0; i < finalRecipients.length; i += OFFER_CHUNK) {
+        const chunk = finalRecipients.slice(i, i + OFFER_CHUNK);
+        const res = await fetch("/api/wa/offer-campaign", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+          body: JSON.stringify({ template, recipients: chunk }),
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          for (const r of chunk) all.push({ phone: r.phone, name: r.name, ok: false, error: data.error ?? `HTTP ${res.status}` });
+        } else {
+          for (const r of (data.results as OfferSendResult[])) all.push(r);
+        }
+        setProgress({
+          processed: Math.min(i + chunk.length, finalRecipients.length),
+          total: finalRecipients.length,
+          sent: all.filter((r) => r.ok).length,
+          failed: all.filter((r) => !r.ok).length,
+        });
+      }
+      setResults(all);
+      setStep("done");
+    } finally {
+      sendingRef.current = false;
+    }
+  }
+
+  function reset() {
+    setStep("select"); setResults([]); setProgress({ processed: 0, total: 0, sent: 0, failed: 0 });
+  }
+
+  // ── Render ───────────────────────────────────────────────────────────────────
+  if (step === "sending") {
+    const pct = progress.total ? Math.round((progress.processed / progress.total) * 100) : 0;
+    return (
+      <div className="max-w-xl space-y-4 py-4">
+        <div className="flex items-center gap-2 text-sm font-medium text-on-surface-variant">
+          <Loader2 className="h-5 w-5 animate-spin text-primary" />
+          Sending… {progress.processed} / {progress.total}
+        </div>
+        <div className="h-2 w-full overflow-hidden rounded-full bg-gray-100">
+          <div className="h-full rounded-full bg-primary transition-all" style={{ width: `${pct}%` }} />
+        </div>
+        <div className="flex gap-3">
+          <StatPill label="Sent" value={progress.sent} tone="green" />
+          <StatPill label="Failed" value={progress.failed} tone="red" />
+        </div>
+      </div>
+    );
+  }
+
+  if (step === "done") {
+    const sent = results.filter((r) => r.ok).length;
+    const failed = results.filter((r) => !r.ok);
+    return (
+      <div className="max-w-2xl space-y-4">
+        <div className="flex gap-3">
+          <StatPill label="Sent" value={sent} tone="green" />
+          <StatPill label="Failed" value={failed.length} tone="red" />
+        </div>
+        {failed.length > 0 && (
+          <div className="overflow-hidden rounded-xl border border-gray-200">
+            <table className="w-full text-sm">
+              <thead><tr className="border-b border-gray-200 bg-gray-50 text-left text-xs font-semibold uppercase text-gray-500">
+                <th className="px-3 py-2">Phone</th><th className="px-3 py-2">Error</th>
+              </tr></thead>
+              <tbody className="divide-y divide-gray-100">
+                {failed.slice(0, 200).map((r, i) => (
+                  <tr key={i}><td className="px-3 py-2 font-mono text-xs text-gray-700">{r.phone}</td><td className="px-3 py-2 text-xs text-gray-600 break-all">{r.error}</td></tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+        <button onClick={reset} className="rounded-xl border border-gray-300 px-4 py-2.5 text-sm font-medium text-gray-700 hover:bg-gray-50">
+          Send to another audience
+        </button>
+      </div>
+    );
+  }
+
+  if (step === "confirm") {
+    const label = { subscribers: "Existing subscribers", unsubscribed: "Never subscribed", upload: "Uploaded sheet" }[audience];
+    return (
+      <div className="max-w-xl space-y-4">
+        <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-4 space-y-2">
+          <p className="text-sm font-bold text-amber-800">Confirm before sending</p>
+          <ul className="list-inside list-disc space-y-1 text-sm text-amber-700">
+            <li>Template: <span className="font-mono text-xs">{template}</span></li>
+            <li>Audience: <span className="font-semibold">{label}</span></li>
+            <li>Recipients: <span className="font-semibold">{fmtCount(recipientCount)}</span></li>
+            <li>Estimated cost: <span className="font-semibold">₹{fmtCount(recipientCount)} × {MARKETING_MSG_COST_INR} = ₹{fmtMoney(estimatedCost)}</span></li>
+          </ul>
+          <p className="text-xs text-amber-600">Marketing template — billed per message. Numbers are re-validated and de-duplicated on the server.</p>
+        </div>
+        <div className="flex gap-3">
+          <button onClick={() => setStep("select")} className="rounded-xl border border-gray-300 px-4 py-2.5 text-sm font-medium text-gray-700 hover:bg-gray-50">Back</button>
+          <button onClick={handleSend} className="flex items-center gap-2 rounded-xl bg-primary px-5 py-2.5 text-sm font-semibold text-white hover:bg-primary/90">
+            <Send className="h-4 w-4" /> Send {fmtCount(recipientCount)} · ₹{fmtMoney(estimatedCost)}
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  // step === "select"
+  const tabs: { id: OfferAudience; label: string; icon: typeof Users }[] = [
+    { id: "subscribers", label: "Subscribers", icon: Users },
+    { id: "unsubscribed", label: "Unsubscribed", icon: UserX },
+    { id: "upload", label: "Upload sheet", icon: Upload },
+  ];
+
+  return (
+    <div className="space-y-5">
+      {/* Marketing cost banner — the body/video copy is the approved Meta
+          template (English); no on-page body preview to avoid showing copy that
+          doesn't match what Meta actually sends. */}
+      <div className="max-w-xl rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 space-y-1">
+        <p className="text-sm font-semibold text-amber-800">⚠️ Marketing WhatsApp message</p>
+        <p className="text-xs text-amber-700">
+          Sends a video header, the approved offer body with the recipient’s name,
+          and a “Copy code” button for <span className="font-mono">FIRST90</span>.
+        </p>
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 pt-1 text-sm text-amber-800">
+          <span>Recipients: <span className="font-bold">{fmtCount(recipientCount)}</span></span>
+          <span>Estimated cost: <span className="font-bold">₹{fmtCount(recipientCount)} × {MARKETING_MSG_COST_INR} = ₹{fmtMoney(estimatedCost)}</span></span>
+        </div>
+      </div>
+
+      {/* Audience tabs */}
+      <div className="flex gap-1 overflow-x-auto border-b border-gray-200">
+        {tabs.map(({ id, label, icon: Icon }) => (
+          <button
+            key={id}
+            onClick={() => { setAudience(id); setSelectedKeys(new Set()); setSearch(""); }}
+            className={cn(
+              "-mb-px flex items-center gap-1.5 whitespace-nowrap border-b-2 px-4 py-2.5 text-sm font-medium",
+              audience === id ? "border-primary text-primary" : "border-transparent text-gray-500 hover:text-gray-800",
+            )}
+          >
+            <Icon className="h-4 w-4" /> {label}
+          </button>
+        ))}
+      </div>
+
+      {loadError && (
+        <div className="flex items-start gap-2 rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-700">
+          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" /> {loadError}
+        </div>
+      )}
+
+      {audience === "upload" ? (
+        <div className="max-w-xl space-y-4">
+          <div onClick={() => fileRef.current?.click()} className="cursor-pointer rounded-xl border-2 border-dashed border-gray-300 px-6 py-8 text-center hover:border-primary/50">
+            <Upload className="mx-auto mb-2 h-6 w-6 text-gray-400" />
+            <p className="text-sm font-medium text-gray-700">Click to upload a CSV or XLSX</p>
+            <p className="text-xs text-gray-400">One column of phone numbers; optional second “name” column. Max 5 MB / 10,000 rows.</p>
+            <input ref={fileRef} type="file" accept=".csv,.xlsx,.xls" className="hidden"
+              onChange={(e) => { const f = e.target.files?.[0]; if (f) void handleFile(f); e.target.value = ""; }} />
+          </div>
+          {uploadError && <div className="flex items-start gap-2 rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-700"><XCircle className="mt-0.5 h-4 w-4 shrink-0" /> {uploadError}</div>}
+          {uploadResult && (
+            <>
+              <div className="grid grid-cols-3 gap-2">
+                <StatPill label="Valid" value={uploadResult.validCount} tone="green" />
+                <StatPill label="Duplicates" value={uploadResult.duplicatesRemoved} tone="amber" />
+                <StatPill label="Invalid" value={uploadResult.invalidCount} tone="red" />
+              </div>
+              {uploadResult.rejected.length > 0 && (
+                <button onClick={downloadRejected} className="flex items-center gap-1.5 text-sm font-medium text-primary hover:underline">
+                  <FileDown className="h-4 w-4" /> Download rejected rows ({uploadResult.rejected.length})
+                </button>
+              )}
+            </>
+          )}
+        </div>
+      ) : (
+        <>
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="relative">
+              <select value={roleFilter} onChange={(e) => setRoleFilter(e.target.value as typeof roleFilter)}
+                className="appearance-none rounded-xl border border-gray-300 bg-white pl-3 pr-9 py-2 text-sm text-gray-700 focus:outline-none focus:ring-2 focus:ring-primary">
+                <option value="all">All roles</option>
+                <option value="retailer">Retailers</option>
+                <option value="manufacturer">Manufacturers</option>
+              </select>
+              <ChevronDown className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 h-4 w-4 text-gray-400" />
+            </div>
+            <div className="relative min-w-[220px] flex-1 max-w-sm">
+              <Search className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-gray-400" />
+              <input
+                type="text"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="Search by name or number…"
+                className="w-full rounded-xl border border-gray-300 bg-white pl-9 pr-3 py-2 text-sm text-gray-800 placeholder:text-gray-400 focus:outline-none focus:ring-2 focus:ring-primary focus:border-transparent"
+              />
+            </div>
+            <button onClick={() => (audience === "subscribers" ? loadSubscribers() : loadUnsubscribed())} disabled={loading}
+              className="flex items-center gap-1.5 rounded-xl border border-gray-300 px-3 py-2 text-xs font-medium text-gray-600 hover:bg-gray-50 disabled:opacity-50">
+              <RefreshCw className={cn("h-3.5 w-3.5", loading && "animate-spin")} /> Refresh
+            </button>
+          </div>
+
+          {loading ? (
+            <div className="flex h-28 items-center justify-center gap-2 text-sm text-gray-400"><Loader2 className="h-4 w-4 animate-spin" /> Loading accounts…</div>
+          ) : activeRows.length === 0 ? (
+            <div className="rounded-xl border border-dashed border-gray-300 px-6 py-10 text-center text-sm text-gray-400">No accounts in this segment.</div>
+          ) : (
+            <>
+              <p className="text-sm text-gray-700">
+                <span className="font-semibold">{fmtCount(recipientCount)}</span> selected
+                <span className="text-gray-400">
+                  {" "}of {fmtCount(activeRows.length)}
+                  {search.trim() && ` · ${fmtCount(visibleRows.length)} shown`}
+                </span>
+              </p>
+              {visibleRows.length === 0 ? (
+                <div className="rounded-xl border border-dashed border-gray-300 px-6 py-10 text-center text-sm text-gray-400">No accounts match &quot;{search.trim()}&quot;.</div>
+              ) : (
+              <div className="overflow-hidden rounded-xl border border-gray-200">
+                <table className="w-full text-sm">
+                  <thead><tr className="border-b border-gray-200 bg-gray-50 text-left text-xs font-semibold uppercase tracking-wide text-gray-500">
+                    <th className="w-8 px-3 py-2.5 text-center">
+                      <input ref={masterRef} type="checkbox" onChange={toggleAllVisible} title={allVisibleSelected ? "Deselect all" : "Select all"} className="h-4 w-4 cursor-pointer rounded border-gray-300 text-primary focus:ring-primary/30" />
+                    </th>
+                    <th className="px-3 py-2.5">Name</th><th className="px-3 py-2.5">Phone</th><th className="hidden px-3 py-2.5 sm:table-cell">Role</th>
+                  </tr></thead>
+                  <tbody className="divide-y divide-gray-100">
+                    {visibleRows.slice(0, 500).map((r) => {
+                      const on = selectedKeys.has(r.key);
+                      return (
+                        <tr key={r.key} className={cn("cursor-pointer", on ? "hover:bg-gray-50" : "bg-gray-50/60 opacity-50")} onClick={() => toggle(r.key)}>
+                          <td className="px-3 py-2.5 text-center"><input type="checkbox" checked={on} onChange={() => toggle(r.key)} onClick={(e) => e.stopPropagation()} className="h-4 w-4 rounded border-gray-300 text-primary" /></td>
+                          <td className="px-3 py-2.5 text-xs text-gray-800">{r.name || "—"}</td>
+                          <td className="px-3 py-2.5 font-mono text-xs text-gray-600">{r.phone}</td>
+                          <td className="hidden px-3 py-2.5 sm:table-cell"><span className="rounded-full bg-gray-100 px-2 py-0.5 text-[10px] capitalize text-gray-600">{r.role}</span></td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+              )}
+              {visibleRows.length > 500 && <p className="text-xs text-gray-400">Showing first 500 matching rows; all selected rows are sent.</p>}
+            </>
+          )}
+        </>
+      )}
+
+      <button onClick={() => setStep("confirm")} disabled={recipientCount === 0}
+        className="flex items-center gap-2 rounded-xl bg-primary px-5 py-2.5 text-sm font-semibold text-white hover:bg-primary/90 disabled:opacity-40 disabled:cursor-not-allowed">
+        <Send className="h-4 w-4" /> Review &amp; Send ({fmtCount(recipientCount)} · ₹{fmtMoney(estimatedCost)})
+      </button>
+    </div>
+  );
+}
+
+function StatPill({ label, value, tone }: { label: string; value: number; tone: "green" | "red" | "amber" }) {
+  const tones = {
+    green: "bg-green-50 border-green-200 text-green-700",
+    red: "bg-red-50 border-red-200 text-red-700",
+    amber: "bg-amber-50 border-amber-200 text-amber-700",
+  }[tone];
+  return (
+    <div className={cn("flex-1 rounded-xl border p-3 text-center", tones)}>
+      <p className="text-2xl font-bold">{value.toLocaleString("en-IN")}</p>
+      <p className="text-xs font-medium">{label}</p>
+    </div>
+  );
+}
+
 export default function SendMessagesPage() {
   const [templateId, setTemplateId] = useState<TemplateId>("product_assignment_pending_signup");
   const selected = TEMPLATES.find((t) => t.id === templateId)!;
@@ -4927,16 +5421,17 @@ export default function SendMessagesPage() {
         {templateId === "kyc_pending" && <KycPendingFlow />}
         {templateId === "kyc_success" && <KycSuccessFlow />}
         {templateId === "app_update" && <AppUpdateFlow />}
-        {templateId === "navratri_offer_free" && <NavratriPromotionFlow key="free" variant="free" />}
-        {templateId === "navratri_offer_paid" && <NavratriPromotionFlow key="paid" variant="paid" />}
-        {templateId === "reel_promo_hindi" && (
+        {templateId === "yearly_offer_past_subscribers" && <MarketingOfferFlow key="yearly" template="yearly_offer_past_subscribers" />}
+        {templateId === "first_offer_never_subscribed" && <MarketingOfferFlow key="first" template="first_offer_never_subscribed" />}
+        {/* Abandoned campaigns (navratri free/paid, reel promo) — never sent; kept for reference. */}
+        {selected.abandoned && (
           <div className="rounded-xl border border-red-300 bg-red-50 px-5 py-5 space-y-2 max-w-xl">
             <p className="text-sm font-bold text-red-800">⛔ Campaign Abandoned</p>
             <p className="text-sm text-red-700">
               This campaign has been abandoned and cannot be sent. The template configuration and
               implementation are preserved for future reference.
             </p>
-            <p className="text-xs text-red-600 font-mono">reel_promo_hindi · Marketing · Hindi</p>
+            <p className="text-xs text-red-600 font-mono">{selected.id} · Marketing</p>
           </div>
         )}
       </div>

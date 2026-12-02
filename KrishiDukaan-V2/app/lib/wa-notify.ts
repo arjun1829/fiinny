@@ -13,6 +13,8 @@ type WaTemplate =
   | "manufacturer_network_summary"
   | "payment_failed_app_update"
   | "free_seats_assigned"
+  | "yearly_offer_past_subscribers"
+  | "first_offer_never_subscribed"
   | "generic";
 
 type WaPayload = Record<string, string | number | boolean>;

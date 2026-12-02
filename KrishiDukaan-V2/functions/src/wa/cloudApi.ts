@@ -137,9 +137,11 @@ interface CloudApiError {
  *   132012 — parameter format mismatch (e.g. wrong component type)
  *   132015 — template is paused
  *   132016 — template is disabled
+ *   131026 — message undeliverable: recipient is not a valid WhatsApp user /
+ *            not on WhatsApp. Retrying the same number never succeeds.
  */
 const NON_RETRYABLE_CODES = new Set<number>([
-  132000, 132001, 132005, 132007, 132012, 132015, 132016,
+  131026, 132000, 132001, 132005, 132007, 132012, 132015, 132016,
 ]);
 
 /** Error thrown by the Cloud API layer, carrying the Meta code and retryability. */

@@ -34,6 +34,11 @@ export type WaTemplate =
   | "free_seats_assigned"
   | "navratri_offer_free"
   | "navratri_offer_paid"
+  // ─── Marketing offers (admin /admin/whatsapp/templates, language "en") ───
+  //  Both: VIDEO header (HTTPS link, never a media ID), body {{1}} = name,
+  //  button 0 = copy_code (coupon FIRST90), button 1 = static URL (no param).
+  | "yearly_offer_past_subscribers"
+  | "first_offer_never_subscribed"
   | "generic";
 
 /** Dynamic values substituted into the template at render time (for audit/debug). */
@@ -72,11 +77,29 @@ export interface WaImageParam {
   image: { id: string } | { link: string };
 }
 
-export type WaComponentParam = WaTextParam | WaCurrencyParam | WaDateTimeParam | WaImageParam;
+export interface WaVideoParam {
+  type: "video";
+  // Campaign headers use { link } (HTTPS) — media IDs expire, so never use { id } here.
+  video: { id: string } | { link: string };
+}
+
+/** Parameter for a copy_code button — carries the coupon the button copies. */
+export interface WaCouponCodeParam {
+  type: "coupon_code";
+  coupon_code: string;
+}
+
+export type WaComponentParam =
+  | WaTextParam
+  | WaCurrencyParam
+  | WaDateTimeParam
+  | WaImageParam
+  | WaVideoParam
+  | WaCouponCodeParam;
 
 export interface WaTemplateComponent {
   type: "header" | "body" | "button";
-  sub_type?: "quick_reply" | "url";
+  sub_type?: "quick_reply" | "url" | "copy_code";
   index?: number; // required for button components
   parameters: WaComponentParam[];
 }

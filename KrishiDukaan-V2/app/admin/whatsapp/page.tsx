@@ -16,16 +16,19 @@ import {
   setDoc,
   addDoc,
   serverTimestamp,
+  type QueryDocumentSnapshot,
 } from "firebase/firestore";
 import {
   db,
   auth,
   resolveWaUserByPhone,
+  fetchSentWaNotifications,
   type WaIncomingMessage,
   type WaResolvedUser,
   type WaConvMeta,
   type WaOutMessage,
   type WaNote,
+  type WaSentNotification,
 } from "../../firebase";
 import {
   MessageSquare,
@@ -270,6 +273,12 @@ interface ChatMsg {
   fileSize?: number | null;
   /** For messageType === "reaction": the emoji, or "" when the reaction was removed. */
   emoji?: string | null;
+  /** True when this is an outgoing KrishiDukan notification from waNotifications. */
+  isNotification?: boolean;
+  /** Template name for a notification ("generic" for ad-hoc texts). */
+  template?: string | null;
+  /** Resolved template variable values, for notification display. */
+  payload?: Record<string, any> | null;
 }
 
 interface ConvRow {
@@ -286,6 +295,26 @@ interface ConvRow {
 // Conversations per page, and messages per open chat (each "load" adds this many).
 const CONV_PAGE = 50;
 const MSG_PAGE = 100;
+// Sent-notification history is lazy-loaded per chat, a few at a time.
+const NOTIF_PAGE = 3;
+
+// Humanises a template name for the inbox badge: "order_confirmation_customer"
+// → "Order Confirmation Customer".
+function humanizeTemplate(name: string): string {
+  return name
+    .split(/[_-]/)
+    .filter(Boolean)
+    .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
+    .join(" ");
+}
+
+// Non-empty resolved variable values for display under a template body.
+function templateValues(payload: Record<string, any> | null | undefined): string[] {
+  if (!payload) return [];
+  return Object.values(payload)
+    .map((v) => (v == null ? "" : String(v)).trim())
+    .filter((v) => v.length > 0);
+}
 
 /** "919876543210" for a 10-digit Indian number or any 11+ digit number typed in search. */
 function searchedWaPhone(term: string): string | null {
@@ -311,6 +340,19 @@ export default function WhatsAppInboxPage() {
   const [outgoing, setOutgoing] = useState<WaOutMessage[]>([]);
   const [notes, setNotes] = useState<WaNote[]>([]);
   const [userCache, setUserCache] = useState<Record<string, WaResolvedUser | null>>({});
+
+  // Lazily-loaded SENT notification history for the open chat (read-only, from
+  // waNotifications — never copied into the conversation collections).
+  const [sentNotifs, setSentNotifs] = useState<WaSentNotification[]>([]);
+  const [sentLoading, setSentLoading] = useState(false);
+  const [sentHasMore, setSentHasMore] = useState(false);
+  const sentCursorRef = useRef<QueryDocumentSnapshot | null>(null);
+  // Bumped on every chat switch; async responses with a stale seq are ignored.
+  const sentReqSeq = useRef(0);
+  // Per-session cache so revisiting a chat doesn't refetch.
+  const sentCacheRef = useRef<
+    Map<string, { items: WaSentNotification[]; cursor: QueryDocumentSnapshot | null; hasMore: boolean }>
+  >(new Map());
 
   // ── UI
   const [selectedPhone, setSelectedPhone] = useState<string | null>(null);
@@ -438,6 +480,50 @@ export default function WhatsAppInboxPage() {
     };
   }, [selectedPhone, msgLimit]);
 
+  // Lazily fetch the open chat's SENT notification history (latest NOTIF_PAGE),
+  // asynchronously, without blocking the inbox. Uses a per-session cache and a
+  // request sequence so switching chats never shows another customer's history.
+  useEffect(() => {
+    if (!selectedPhone) {
+      setSentNotifs([]);
+      setSentHasMore(false);
+      sentCursorRef.current = null;
+      return;
+    }
+    const seq = ++sentReqSeq.current;
+
+    const cached = sentCacheRef.current.get(selectedPhone);
+    if (cached) {
+      setSentNotifs(cached.items);
+      setSentHasMore(cached.hasMore);
+      sentCursorRef.current = cached.cursor;
+      setSentLoading(false);
+      return;
+    }
+
+    setSentNotifs([]);
+    setSentHasMore(false);
+    sentCursorRef.current = null;
+    setSentLoading(true);
+
+    fetchSentWaNotifications(selectedPhone, null, NOTIF_PAGE)
+      .then((res) => {
+        if (seq !== sentReqSeq.current) return; // admin switched chats — ignore
+        setSentNotifs(res.items);
+        setSentHasMore(res.hasMore);
+        sentCursorRef.current = res.cursor;
+        sentCacheRef.current.set(selectedPhone, res);
+        setSentLoading(false);
+      })
+      .catch((err) => {
+        if (seq !== sentReqSeq.current) return;
+        console.error("[WA Inbox] sent-notification fetch error:", err);
+        setSentNotifs([]);
+        setSentHasMore(false);
+        setSentLoading(false);
+      });
+  }, [selectedPhone]);
+
   // Resolve user identity for listed phones, once per phone per visit (a miss
   // is not retried on every snapshot: each try costs up to 15 reads).
   const resolveTried = useRef<Set<string>>(new Set());
@@ -503,8 +589,10 @@ export default function WhatsAppInboxPage() {
     [selectedMeta, toRow]
   );
 
-  // More messages exist when either side filled its window.
-  const hasEarlierMessages = incoming.length >= msgLimit || outgoing.length >= msgLimit;
+  // More history exists when either live side filled its window, or older
+  // sent notifications remain to page in.
+  const hasEarlierMessages =
+    incoming.length >= msgLimit || outgoing.length >= msgLimit || sentHasMore;
 
   // Unified chat timeline: incoming from waIncomingMessages + outgoing from waConversations
   const chatMessages = useMemo<ChatMsg[]>(() => {
@@ -548,10 +636,34 @@ export default function WhatsAppInboxPage() {
       inMsgs.length >= msgLimit ? oldestMs(inMsgs) : 0,
       outMsgs.length >= msgLimit ? oldestMs(outMsgs) : 0,
     );
-    return [...inMsgs, ...outMsgs]
-      .filter((m) => !cutoff || !tsMillis(m.timestamp) || tsMillis(m.timestamp) >= cutoff)
-      .sort((a, b) => tsMillis(a.timestamp) - tsMillis(b.timestamp));
-  }, [incoming, selectedPhone, outgoing, msgLimit]);
+    const liveMsgs = [...inMsgs, ...outMsgs].filter(
+      (m) => !cutoff || !tsMillis(m.timestamp) || tsMillis(m.timestamp) >= cutoff
+    );
+
+    // Sent notifications (from waNotifications) are an independently-paginated
+    // source, so they bypass the live-window cutoff. Dedupe defensively against
+    // any outgoing subcollection message sharing a Meta message id.
+    const liveMetaIds = new Set(
+      outgoing.map((m) => m.messageId).filter(Boolean) as string[]
+    );
+    const notifMsgs: ChatMsg[] = sentNotifs
+      .filter((n) => !(n.metaMessageId && liveMetaIds.has(n.metaMessageId)))
+      .map((n) => ({
+        id: `notif-${n.id}`,
+        direction: "outgoing",
+        text: n.message,
+        messageType: n.template !== "generic" ? "template" : "text",
+        timestamp: n.timestamp,
+        status: n.status,
+        isNotification: true,
+        template: n.template,
+        payload: n.payload,
+      }));
+
+    return [...liveMsgs, ...notifMsgs].sort(
+      (a, b) => tsMillis(a.timestamp) - tsMillis(b.timestamp)
+    );
+  }, [incoming, selectedPhone, outgoing, msgLimit, sentNotifs]);
 
   // 24-hour service window
   const { canReply, windowLabel } = useMemo(() => {
@@ -587,6 +699,38 @@ export default function WhatsAppInboxPage() {
     // Reset unread count when admin opens the conversation
     setDoc(doc(db, "waConversations", phone), { unreadCount: 0 }, { merge: true }).catch(() => {});
   }, []);
+
+  // Load an older page of sent notifications for the open chat.
+  const loadMoreSentNotifs = useCallback(async () => {
+    if (!selectedPhone || sentLoading || !sentHasMore) return;
+    const seq = sentReqSeq.current;
+    const phone = selectedPhone;
+    setSentLoading(true);
+    try {
+      const res = await fetchSentWaNotifications(phone, sentCursorRef.current, NOTIF_PAGE);
+      if (seq !== sentReqSeq.current) return; // switched chats — drop stale page
+      sentCursorRef.current = res.cursor;
+      setSentHasMore(res.hasMore);
+      setSentNotifs((prev) => {
+        const merged = [...prev, ...res.items];
+        sentCacheRef.current.set(phone, { items: merged, cursor: res.cursor, hasMore: res.hasMore });
+        return merged;
+      });
+    } catch (err) {
+      if (seq === sentReqSeq.current) console.error("[WA Inbox] load older notifications error:", err);
+    } finally {
+      if (seq === sentReqSeq.current) setSentLoading(false);
+    }
+  }, [selectedPhone, sentLoading, sentHasMore]);
+
+  // "Load earlier messages" extends both the live in/out window and the
+  // paginated sent-notification history.
+  const handleLoadEarlier = useCallback(() => {
+    if (incoming.length >= msgLimit || outgoing.length >= msgLimit) {
+      setMsgLimit((n) => n + MSG_PAGE);
+    }
+    if (sentHasMore) void loadMoreSentNotifs();
+  }, [incoming.length, outgoing.length, msgLimit, sentHasMore, loadMoreSentNotifs]);
 
   async function handleSend() {
     if (!selectedPhone || !draftText.trim() || sending || !canReply) return;
@@ -1115,11 +1259,19 @@ export default function WhatsAppInboxPage() {
                   </div>
                 ) : (
                   <div className="space-y-1">
-                    {hasEarlierMessages && (
+                    {sentLoading && (
+                      <div className="mb-2 flex justify-center">
+                        <span className="inline-flex items-center gap-1.5 rounded-full bg-white/90 px-3 py-1 text-[11px] font-medium text-on-surface-variant shadow-sm">
+                          <RefreshCw className="h-3 w-3 animate-spin text-primary" />
+                          Loading sent history…
+                        </span>
+                      </div>
+                    )}
+                    {hasEarlierMessages && !sentLoading && (
                       <div className="mb-2 flex justify-center">
                         <button
                           type="button"
-                          onClick={() => setMsgLimit((n) => n + MSG_PAGE)}
+                          onClick={handleLoadEarlier}
                           className="rounded-full bg-white/90 px-3 py-1 text-[11px] font-semibold text-primary shadow-sm hover:bg-white"
                         >
                           Load earlier messages
@@ -1175,6 +1327,26 @@ export default function WhatsAppInboxPage() {
                                     <span className="text-xs italic">removed their reaction</span>
                                   )}
                                 </p>
+                              ) : msg.isNotification ? (
+                                <>
+                                  <p className="mb-1 inline-flex items-center gap-1 rounded bg-primary/10 px-1.5 py-0.5 text-[9px] font-semibold uppercase tracking-wide text-primary">
+                                    <FileText className="h-2.5 w-2.5" />
+                                    {msg.template && msg.template !== "generic"
+                                      ? humanizeTemplate(msg.template)
+                                      : "Sent by KrishiDukan"}
+                                  </p>
+                                  <p className="whitespace-pre-line break-words text-sm leading-relaxed text-on-surface">
+                                    {msg.text || "(no message body)"}
+                                  </p>
+                                  {(() => {
+                                    const vals = templateValues(msg.payload);
+                                    return vals.length > 0 ? (
+                                      <p className="mt-1 break-words text-[10px] leading-snug text-on-surface-variant/60">
+                                        {vals.join(" · ")}
+                                      </p>
+                                    ) : null;
+                                  })()}
+                                </>
                               ) : (
                                 <>
                                   {!isOut && msg.messageType !== "text" && (

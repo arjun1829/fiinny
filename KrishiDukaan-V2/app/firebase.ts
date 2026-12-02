@@ -4970,6 +4970,115 @@ export async function resolveWaUserByPhone(phone: string): Promise<WaResolvedUse
   return null;
 }
 
+// ── WhatsApp Sent-Notification History (lazy-loaded per chat) ─────────────────
+//
+// The admin Support Inbox lazily pulls a customer's previously SENT WhatsApp
+// notifications (templates + generic texts) from the waNotifications queue when
+// a chat is opened, so an admin can see the context of a reply to an old
+// template. These are read-only here — nothing is copied into waConversations
+// or waIncomingMessages. waNotifications is the source of truth for outgoing
+// notification history.
+
+/** A single outgoing WhatsApp notification as shown in the inbox timeline. */
+export interface WaSentNotification {
+  id: string;
+  phone: string;
+  /** Human-readable body kept for audit at queue time (may be Marathi/Hindi). */
+  message: string | null;
+  /** "generic" for ad-hoc texts, otherwise the Meta template name. */
+  template: string;
+  /** Resolved variable values passed to the template ({{1}} etc.). */
+  payload: Record<string, any> | null;
+  /** Lifecycle status — only "sent" | "delivered" | "read" ever reach the UI. */
+  status: string;
+  /** Meta message id — used to dedupe against outgoing subcollection messages. */
+  metaMessageId: string | null;
+  /** sentAt when present, else createdAt — the timeline ordering key. */
+  timestamp: any;
+  type?: string;
+}
+
+export interface WaSentNotificationsPage {
+  items: WaSentNotification[];
+  /** Firestore cursor for the next (older) page; null when none fetched. */
+  cursor: QueryDocumentSnapshot | null;
+  /** True when more notifications likely exist beyond this page. */
+  hasMore: boolean;
+}
+
+// Only notifications that actually reached WhatsApp are shown. pending/sending
+// haven't been sent yet; failed/cancelled were never delivered.
+const WA_SENT_STATUSES = new Set(["sent", "delivered", "read"]);
+
+/** Candidate phone formats a notification may have been stored under. */
+function waPhoneCandidates(phone: string): string[] {
+  const digits = phone.replace(/\D/g, "");
+  const tenDigit = digits.startsWith("91") && digits.length === 12 ? digits.slice(2) : digits;
+  return Array.from(new Set([
+    phone,              // as given (Meta webhook format, e.g. "919876543210")
+    digits,             // digits only
+    `+${digits}`,       // "+919876543210" (toE164 output)
+    `91${tenDigit}`,    // "91" + 10-digit
+    `+91${tenDigit}`,   // "+91" + 10-digit
+    tenDigit,           // bare 10-digit
+  ].filter(Boolean)));
+}
+
+/**
+ * Fetches one page of SENT notifications for a recipient, newest first.
+ *
+ * Status is filtered client-side (to avoid a second disjunctive Firestore
+ * filter), so full batches are consumed each round to keep the cursor aligned
+ * for pagination — we fetch successive windows until `pageSize` valid docs are
+ * collected or the collection is exhausted. Pass the previous page's `cursor`
+ * to load older notifications. Requires the composite index
+ * waNotifications (phone ASC, createdAt DESC).
+ */
+export async function fetchSentWaNotifications(
+  phone: string,
+  cursor: QueryDocumentSnapshot | null,
+  pageSize = 3,
+): Promise<WaSentNotificationsPage> {
+  const candidates = waPhoneCandidates(phone);
+  if (candidates.length === 0) return { items: [], cursor: null, hasMore: false };
+
+  const base = collection(db, "waNotifications");
+  const collected: WaSentNotification[] = [];
+  let lastDoc: QueryDocumentSnapshot | null = cursor;
+  let exhausted = false;
+  // Guard against pathological all-failed runs — at most a few windows.
+  for (let round = 0; round < 5 && collected.length < pageSize && !exhausted; round++) {
+    const constraints: any[] = [
+      where("phone", "in", candidates),
+      orderBy("createdAt", "desc"),
+    ];
+    if (lastDoc) constraints.push(startAfter(lastDoc));
+    constraints.push(limit(pageSize));
+
+    const snap = await getDocs(query(base, ...constraints));
+    if (snap.size < pageSize) exhausted = true;
+    for (const d of snap.docs) {
+      lastDoc = d as QueryDocumentSnapshot;
+      const data = d.data() as any;
+      if (!WA_SENT_STATUSES.has(String(data.status))) continue;
+      collected.push({
+        id: d.id,
+        phone: String(data.phone ?? ""),
+        message: data.message ?? null,
+        template: String(data.template ?? "generic"),
+        payload: data.payload ?? null,
+        status: String(data.status),
+        metaMessageId: data.metaMessageId ?? null,
+        timestamp: data.sentAt ?? data.createdAt ?? null,
+        type: data.type,
+      });
+    }
+    if (snap.empty) exhausted = true;
+  }
+
+  return { items: collected, cursor: lastDoc, hasMore: !exhausted };
+}
+
 export async function fetchReels(limitCount = 10): Promise<any[]> {
   try {
     const q = query(collection(db, 'reels'), orderBy('createdAt', 'desc'), limit(limitCount));
