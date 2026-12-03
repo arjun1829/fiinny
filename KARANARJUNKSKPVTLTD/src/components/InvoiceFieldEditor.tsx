@@ -97,6 +97,7 @@ export default function InvoiceFieldEditor() {
     const [branding, setBranding] = useState<Partial<InvoiceTemplateBranding>>({});
     const [loading, setLoading] = useState(true);
     const [busy, setBusy] = useState<null | 'draft' | 'publish' | 'reset'>(null);
+    const [lockAspectRatio, setLockAspectRatio] = useState(false);
 
     const dragFrom = useRef<number | null>(null);
 
@@ -308,26 +309,74 @@ export default function InvoiceFieldEditor() {
 
                 {/* Logo */}
                 <SectionCard title="Business Logo" icon={<Image size={15} />}>
+                    {/* Show / hide */}
                     <Toggle checked={design.logo.show} onChange={v => patchLogo({ show: v })} label="Show logo on invoice" />
-                    <div style={{ marginTop: '0.4rem', display: 'flex', gap: '0.5rem', alignItems: 'center' }}>
-                        <label style={{ fontSize: '0.78rem', color: 'var(--text-secondary)' }}>Source</label>
-                        <select value={design.logo.source} onChange={e => patchLogo({ source: e.target.value as 'business' | 'custom' })} style={ctrl}>
-                            <option value="business">Business Profile logo</option>
-                            <option value="custom">Custom URL (override)</option>
-                        </select>
-                        <label style={{ fontSize: '0.78rem', color: 'var(--text-secondary)' }}>Position</label>
-                        <select value={design.logo.position} onChange={e => patchLogo({ position: e.target.value as Align })} style={ctrl}>
-                            {ALIGNS.map(a => <option key={a} value={a}>{a}</option>)}
+
+                    {/* Source */}
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginTop: '0.5rem' }}>
+                        <span style={{ fontSize: '0.78rem', color: 'var(--text-secondary)', minWidth: '62px' }}>Source</span>
+                        <select value={design.logo.source} onChange={e => patchLogo({ source: e.target.value as 'business' | 'custom' })} style={{ ...ctrl, flex: 1 }}>
+                            <option value="business">Business Profile Logo</option>
+                            <option value="custom">Custom Invoice Logo</option>
                         </select>
                     </div>
                     {design.logo.source === 'custom' && (
-                        <Field label="Custom logo URL" value={design.logo.customUrl || ''} onChange={v => patchLogo({ customUrl: v })} />
+                        <div style={{ marginTop: '0.3rem' }}>
+                            <Field label="Custom URL" value={design.logo.customUrl || ''} onChange={v => patchLogo({ customUrl: v })} />
+                        </div>
                     )}
-                    <div style={{ display: 'flex', gap: '0.5rem' }}>
-                        <Field label="Width (px)" type="number" value={design.logo.widthPx || ''} onChange={v => patchLogo({ widthPx: Number(v) || undefined })} />
-                        <Field label="Height (px)" type="number" value={design.logo.heightPx || ''} onChange={v => patchLogo({ heightPx: Number(v) || undefined })} />
+
+                    {/* Position — segmented control */}
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginTop: '0.4rem' }}>
+                        <span style={{ fontSize: '0.78rem', color: 'var(--text-secondary)', minWidth: '62px' }}>Position</span>
+                        <div style={{ display: 'flex', border: '1px solid var(--surface-border)', borderRadius: '6px', overflow: 'hidden' }}>
+                            {(['left', 'center', 'right'] as Align[]).map(a => (
+                                <button key={a} type="button" onClick={() => patchLogo({ position: a })}
+                                    style={{ padding: '0.3rem 0.7rem', border: 'none', background: design.logo.position === a ? 'var(--primary)' : 'var(--surface-raised)', color: design.logo.position === a ? '#fff' : 'var(--text-secondary)', cursor: 'pointer', fontFamily: 'inherit', fontSize: '0.78rem', textTransform: 'capitalize' }}>
+                                    {a === 'center' ? 'Centre' : a.charAt(0).toUpperCase() + a.slice(1)}
+                                </button>
+                            ))}
+                        </div>
                     </div>
-                    <div style={{ fontSize: '0.7rem', color: 'var(--text-tertiary)', marginTop: '0.3rem' }}>Aspect ratio is always preserved. Business Profile logo is reused — no re-upload needed.</div>
+
+                    {/* Dimensions */}
+                    <div style={{ marginTop: '0.4rem' }}>
+                        <label style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', fontSize: '0.78rem', color: 'var(--text-secondary)', padding: '0.15rem 0', marginBottom: '0.3rem', cursor: 'pointer' }}>
+                            <input type="checkbox" checked={lockAspectRatio} onChange={e => setLockAspectRatio(e.target.checked)} style={{ accentColor: 'var(--primary)', cursor: 'pointer' }} />
+                            Lock aspect ratio
+                        </label>
+                        <div style={{ display: 'flex', gap: '0.6rem' }}>
+                            <label style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', flex: 1, fontSize: '0.78rem', color: 'var(--text-secondary)' }}>
+                                <span style={{ minWidth: '34px' }}>W (px)</span>
+                                <input type="number" min={16} max={400} value={design.logo.widthPx || ''}
+                                    onChange={e => {
+                                        const w = Number(e.target.value) || undefined;
+                                        if (lockAspectRatio && w && design.logo.widthPx && design.logo.heightPx) {
+                                            const ratio = design.logo.heightPx / design.logo.widthPx;
+                                            patchLogo({ widthPx: w, heightPx: Math.round(w * ratio) || undefined });
+                                        } else {
+                                            patchLogo({ widthPx: w });
+                                        }
+                                    }}
+                                    style={{ ...ctrl, flex: 1, textAlign: 'center' as const }} />
+                            </label>
+                            <label style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', flex: 1, fontSize: '0.78rem', color: 'var(--text-secondary)' }}>
+                                <span style={{ minWidth: '34px' }}>H (px)</span>
+                                <input type="number" min={16} max={400} value={design.logo.heightPx || ''}
+                                    onChange={e => {
+                                        const h = Number(e.target.value) || undefined;
+                                        if (lockAspectRatio && h && design.logo.widthPx && design.logo.heightPx) {
+                                            const ratio = design.logo.widthPx / design.logo.heightPx;
+                                            patchLogo({ heightPx: h, widthPx: Math.round(h * ratio) || undefined });
+                                        } else {
+                                            patchLogo({ heightPx: h });
+                                        }
+                                    }}
+                                    style={{ ...ctrl, flex: 1, textAlign: 'center' as const }} />
+                            </label>
+                        </div>
+                    </div>
+                    <div style={{ fontSize: '0.7rem', color: 'var(--text-tertiary)', marginTop: '0.4rem' }}>Business Profile logo is reused — no re-upload needed. The renderer always applies object-fit:contain, so the image is never stretched.</div>
                 </SectionCard>
 
                 {/* Header */}

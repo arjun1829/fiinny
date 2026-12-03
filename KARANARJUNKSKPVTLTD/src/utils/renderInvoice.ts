@@ -87,7 +87,9 @@ function renderDesignedInvoiceHtml(
     const lineItems: any[] = Array.isArray(order.lineItems) ? order.lineItems : [];
 
     // Precomputed totals — read only, never recomputed.
-    const discountAmount = Number(order.discountAmount ?? 0);
+    // For new invoices totalProductDiscount is the per-row sum; fall back to
+    // legacy discountAmount for historical invoices saved before this change.
+    const discountAmount = Number(order.totalProductDiscount ?? order.discountAmount ?? 0);
     const roundOff = Number(order.roundOff ?? 0);
     const totalTax = Number(order.totalTax ?? (Number(order.cgst ?? 0) + Number(order.sgst ?? 0) + Number(order.igst ?? 0)));
     const netAmount = Number(order.netAmount ?? order.grandTotal ?? 0);
@@ -248,7 +250,7 @@ function renderDesignedInvoiceHtml(
       ${summary.showFreight ? sline(summary.freightLabel, money(freight)) : ''}
       ${summary.showTotalQty ? sline('TOT QTY', String(totalQty)) : ''}
       ${summary.showTotalFreeQty ? sline('TOT FREE QTY', String(totalFreeQty)) : ''}
-      ${summary.showDiscount ? sline('DISCOUNT AMT', money(discountAmount)) : ''}
+      ${summary.showDiscount && discountAmount > 0 ? sline('TOTAL DISC', `-${money(discountAmount)}`) : ''}
       ${summary.showGstAmount ? sline('GST AMT', money(totalTax)) : ''}
       ${summary.showRoundOff ? sline('ROUND OFF', money(roundOff)) : ''}
       ${summary.showNetAmount ? `<div style="margin-top:4px;border-top:1.5px solid #111;padding-top:4px">${sline(summary.netAmountLabel, netAmount.toLocaleString('en-IN'), true)}</div>` : ''}

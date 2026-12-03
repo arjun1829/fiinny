@@ -61,6 +61,7 @@ export const INVOICE_FIELD_REGISTRY: InvoiceFieldDef[] = [
     { key: 'boxQty',          defaultLabel: 'Box Qty',          scope: 'column', source: 'lineItems[].boxQty',      dataType: 'number',   defaultAlign: 'center' },
     { key: 'quantity',        defaultLabel: 'Qty',              scope: 'column', source: 'lineItems[].quantity',    dataType: 'qty',      defaultAlign: 'center' },
     { key: 'rate',            defaultLabel: 'Rate',             scope: 'column', source: 'lineItems[].rate',        dataType: 'currency', defaultAlign: 'center' },
+    { key: 'discountPct',     defaultLabel: 'Disc %',           scope: 'column', source: 'lineItems[].discountPct', dataType: 'percent',  defaultAlign: 'center' },
     { key: 'grossAmount',     defaultLabel: 'Gross Amount',     scope: 'column', source: 'lineItems[].grossAmount', dataType: 'currency', defaultAlign: 'center', systemOnly: true },
 
     // ── Party (scope: 'party') ──
@@ -109,16 +110,17 @@ export const getFieldsByScope = (scope: InvoiceFieldDef['scope']): InvoiceFieldD
 // Classic fallback (which always renders buildB2BInvoiceHtml byte-for-byte).
 const DEFAULT_COLUMNS: InvoiceColumn[] = [
     { fieldKey: 'serialNo',        label: 'S.No',                show: true, order: 1,  align: 'center', widthPct: 4 },
-    { fieldKey: 'itemDescription', label: 'Description of Goods', show: true, order: 2,  align: 'left',   widthPct: 22 },
+    { fieldKey: 'itemDescription', label: 'Description of Goods', show: true, order: 2,  align: 'left',   widthPct: 21 },
     { fieldKey: 'mfgCompany',      label: 'Company',             show: true, order: 3,  align: 'left',   widthPct: 11 },
-    { fieldKey: 'packing',         label: 'Packing',             show: true, order: 4,  align: 'center', widthPct: 8 },
+    { fieldKey: 'packing',         label: 'Packing',             show: true, order: 4,  align: 'center', widthPct: 7 },
     { fieldKey: 'hsnCode',         label: 'HSN',                 show: true, order: 5,  align: 'center', widthPct: 9 },
-    { fieldKey: 'batchNo',         label: 'Batch',               show: true, order: 6,  align: 'center', widthPct: 9 },
-    { fieldKey: 'expDate',         label: 'Exp Date',            show: true, order: 7,  align: 'center', widthPct: 9 },
+    { fieldKey: 'batchNo',         label: 'Batch',               show: true, order: 6,  align: 'center', widthPct: 8 },
+    { fieldKey: 'expDate',         label: 'Exp Date',            show: true, order: 7,  align: 'center', widthPct: 7 },
     { fieldKey: 'mrp',             label: 'MRP',                 show: true, order: 8,  align: 'right',  widthPct: 7, format: 'currency' },
     { fieldKey: 'rate',            label: 'Rate',                show: true, order: 9,  align: 'right',  widthPct: 7 },
     { fieldKey: 'quantity',        label: 'Qty',                 show: true, order: 10, align: 'center', widthPct: 5, bold: true },
-    { fieldKey: 'grossAmount',     label: 'Amount',              show: true, order: 11, align: 'right',  widthPct: 9, bold: true, format: 'currency' },
+    { fieldKey: 'discountPct',     label: 'Disc %',              show: true, order: 11, align: 'center', widthPct: 5 },
+    { fieldKey: 'grossAmount',     label: 'Amount',              show: true, order: 12, align: 'right',  widthPct: 9, bold: true, format: 'currency' },
 ];
 
 const DEFAULT_SECTIONS: InvoiceSection[] = [
