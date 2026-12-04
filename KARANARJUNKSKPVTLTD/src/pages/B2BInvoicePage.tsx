@@ -32,6 +32,8 @@ interface Product {
     sellingPrice: number;
     gstPct?: number;
     baseUnit?: string;
+    unitSize?: number;       // Numeric package size (e.g. 5 for a "5 Kg" bag)
+    packing?: string;        // Free-text packing description from Product Master (overrides computed)
     mfgCompany?: string;
     batchNumber?: string;
     expiryDate?: string;
@@ -65,6 +67,7 @@ interface B2BRow {
     boxes?: string;
     boxQty?: string;
     midOff?: string;
+    discountPct?: string;
 }
 
 const PAYMENT_MODES = ['Cash', '15 Days', '30 Days', '45 Days', 'Credit'];
@@ -91,6 +94,7 @@ const EMPTY_ROW = (): B2BRow => ({
     boxes: '',
     boxQty: '',
     midOff: '',
+    discountPct: '0',
 });
 
 // MM/YY typed string → YYYY-MM stored string (mirrors POSPage.fromMonthYear)
@@ -185,10 +189,9 @@ export default function B2BInvoicePage() {
     );
 
     const [previousBalance, setPreviousBalance] = useState('');
-    const [discount, setDiscount] = useState('0');
     // Print paper size. A5 landscape is the default finalized design; A4 prints
     // the same card scaled to portrait. Screen editing is unaffected by this.
-    const [billFormat, setBillFormat] = useState<'A5' | 'A4'>('A5');
+    const [billFormat, setBillFormat] = useState<'A5' | 'A4'>('A4');
     // The published invoice design for the selected paper. It drives the editable
     // card's dynamic columns and (for a custom design) the Save & Print output, so
     // the single on-screen card is also what prints.
@@ -293,8 +296,7 @@ export default function B2BInvoicePage() {
                 transporterName: d.transporterName || prev.transporterName,
                 transporterContact: d.transporterContact || prev.transporterContact,
             }));
-            // Restore discount / previous balance
-            if (d.discountAmount !== undefined) setDiscount(String(d.discountAmount));
+            // Restore previous balance
             if (d.previousBalance !== undefined) setPreviousBalance(String(d.previousBalance));
             // Restore line items — pad to at least 10 rows
             if (d.lineItems && d.lineItems.length > 0) {
@@ -316,6 +318,7 @@ export default function B2BInvoicePage() {
                     boxes: li.boxes ? String(li.boxes) : '',
                     boxQty: li.boxQty ? String(li.boxQty) : '',
                     midOff: li.midOff ? String(li.midOff) : '',
+                    discountPct: li.discountPct != null ? String(li.discountPct) : '0',
                 }));
                 // Pad with empty rows to fill grid
                 while (restored.length < 5) restored.push(EMPTY_ROW());
@@ -428,8 +431,16 @@ export default function B2BInvoicePage() {
                 newRows[idx].per = p.baseUnit || 'Nos';
                 // Optional design columns — filled from Product Master when present.
                 if (p.maxRetailPrice) newRows[idx].mrp = String(p.maxRetailPrice);
-                const pk = (p as unknown as Record<string, unknown>).packing;
-                if (pk) newRows[idx].packing = String(pk);
+                // Packing display priority:
+                // 1. unitSize + baseUnit when both are present (e.g. "5 Kg", "1 Ltr")
+                // 2. Product Master free-text 'packing' field (legacy/custom description)
+                // 3. baseUnit alone as a last resort
+                // unitSize+baseUnit comes first because the stored 'packing' field is
+                // often just the unit name ("Kg") with no size — same as baseUnit alone.
+                const packDisplay = (p.unitSize && p.unitSize > 0 && p.baseUnit)
+                    ? `${p.unitSize} ${p.baseUnit}`
+                    : (p.packing || p.baseUnit || '');
+                if (packDisplay) newRows[idx].packing = packDisplay;
                 // Default quantity to 1 on selection (was blank/0). Stays fully
                 // editable afterwards via the Qty input.
                 if (!newRows[idx].quantity || parseFloat(newRows[idx].quantity) === 0) newRows[idx].quantity = '1';
@@ -451,10 +462,11 @@ export default function B2BInvoicePage() {
         } else {
             (newRows[idx][field] as string) = value;
         }
-        // Recalculate gross = rate × quantity
+        // Recalculate gross = rate × quantity × (1 − discountPct/100)
         const rate = parseFloat(newRows[idx].rate) || 0;
         const qty = parseFloat(newRows[idx].quantity) || 0;
-        newRows[idx].grossAmount = rate * qty;
+        const discPct = Math.max(0, Math.min(100, parseFloat(newRows[idx].discountPct ?? '0') || 0));
+        newRows[idx].grossAmount = Math.max(0, rate * qty * (1 - discPct / 100));
         setRows(newRows);
     };
 
@@ -489,10 +501,21 @@ export default function B2BInvoicePage() {
     }, 0);
     const totalSgst = totalCgst;
     const totalTax = totalCgst + totalSgst;
-    const discountAmt = Math.max(0, parseFloat(discount) || 0);
-    const roundOff = Math.round(computedTaxable + totalTax - discountAmt) - (computedTaxable + totalTax - discountAmt);
-    // Discount can never drive the payable below zero.
-    const netAmount = Math.max(0, Math.round(computedTaxable + totalTax - discountAmt));
+    // Per-row percentage discounts are already applied to grossAmount;
+    // totalProductDiscount is the sum for display in the financial summary.
+    const originalGross = rows.reduce((s, r) => {
+        const rate = parseFloat(r.rate) || 0;
+        const qty = parseFloat(r.quantity) || 0;
+        return s + rate * qty;
+    }, 0);
+    const totalProductDiscount = rows.reduce((s, r) => {
+        const rate = parseFloat(r.rate) || 0;
+        const qty = parseFloat(r.quantity) || 0;
+        const discPct = Math.max(0, Math.min(100, parseFloat(r.discountPct ?? '0') || 0));
+        return s + rate * qty * discPct / 100;
+    }, 0);
+    const roundOff = Math.round(computedTaxable + totalTax) - (computedTaxable + totalTax);
+    const netAmount = Math.max(0, Math.round(computedTaxable + totalTax));
     const prevBal = parseFloat(previousBalance) || 0;
     const netBalance = netAmount + prevBal;
 
@@ -645,6 +668,13 @@ ${styles}
                 boxes: r.boxes || '',
                 boxQty: r.boxQty || '',
                 midOff: r.midOff || '',
+                discountPct: Math.max(0, Math.min(100, parseFloat(r.discountPct ?? '0') || 0)),
+                discountLineAmt: (() => {
+                    const lineRate = parseFloat(r.rate) || 0;
+                    const lineQty = parseFloat(r.quantity) || 0;
+                    const linePct = Math.max(0, Math.min(100, parseFloat(r.discountPct ?? '0') || 0));
+                    return Math.round(lineRate * lineQty * linePct / 100 * 100) / 100;
+                })(),
             }));
             const orderPayload = {
                 orderNumber: invNo,
@@ -666,7 +696,10 @@ ${styles}
                 cgst: totalCgst,
                 sgst: totalSgst,
                 totalTax,
-                discountAmount: discountAmt,
+                // Per-row discounts are already included in grossAmount / taxableValue.
+                // discountAmount stays 0 so the financial formula netAmount = taxable + tax is unambiguous.
+                discountAmount: 0,
+                totalProductDiscount: Math.round(totalProductDiscount * 100) / 100,
                 roundOff,
                 netAmount,
                 grandTotal: netAmount,   // alias so OrderHistoryPage & PaymentReminders can read it
@@ -905,7 +938,6 @@ ${styles}
         setHeader({ invoiceNo: '', invoiceDate: today, termsOfDelivery: '', modeOfPayment: '15 Days', salesmanName: '', salesmanId: '', buyerName: '', buyerAddress: '', buyerGstin: '', buyerContact: '', buyerState: 'Maharashtra', retailerId: '', transporterId: '', transporterName: '', transporterContact: '' });
         setRows(Array.from({ length: 5 }, EMPTY_ROW));
         setPreviousBalance('');
-        setDiscount('0');
         setRowSearch({});
         setSalesmanSearch('');
         autoFilledBatchesRef.current.clear();
@@ -993,7 +1025,7 @@ ${styles}
     // to the footer), shrinking as rows are added.
     const cardFillerH = Math.max(0, 360 - rows.length * 24);
     const colWidth = (c: InvoiceColumn) => (c.widthPct ? `${c.widthPct}%` : undefined);
-    const NUMERIC_FIELDS = new Set(['gstPct', 'quantity', 'rate', 'mrp', 'boxes', 'boxQty']);
+    const NUMERIC_FIELDS = new Set(['gstPct', 'quantity', 'rate', 'mrp', 'boxes', 'boxQty', 'discountPct']);
     const RO_FIELDS = new Set(['mfgCompany']); // product-derived, display-only
 
     const renderEditCell = (c: InvoiceColumn, row: B2BRow, idx: number) => {
@@ -1003,6 +1035,17 @@ ${styles}
             return <td key={c.fieldKey} style={{ textAlign: 'center', verticalAlign: 'middle' }}>{idx + 1}</td>;
         if (c.fieldKey === 'grossAmount')
             return <td key={c.fieldKey} style={{ textAlign: align, fontWeight: row.grossAmount ? 600 : 400 }}>{row.grossAmount ? fmt(row.grossAmount) : ''}</td>;
+        if (c.fieldKey === 'discountPct')
+            return (
+                <td key={c.fieldKey} style={{ textAlign: align }}>
+                    <input type="number" min="0" max="100" step="0.1" className="b2b-input no-print"
+                        style={{ textAlign: align }}
+                        value={String(row.discountPct ?? '0')}
+                        onChange={e => handleRowChange(idx, 'discountPct', e.target.value)}
+                        onWheel={(e: React.WheelEvent<HTMLInputElement>) => e.currentTarget.blur()} />
+                    <span className="print-val">{row.discountPct && parseFloat(row.discountPct) > 0 ? `${row.discountPct}%` : ''}</span>
+                </td>
+            );
         if (c.fieldKey === 'itemDescription') {
             const searchText = activeRowIndex === idx ? (rowSearch[idx] ?? row.itemDescription) : row.itemDescription;
             const filtered = products.filter(p => (p.name || '').toLowerCase().includes((rowSearch[idx] || '').toLowerCase()) || (p.barcode && p.barcode === rowSearch[idx])).slice(0, 50);
@@ -1292,11 +1335,12 @@ ${styles}
                         {/* Product */} <col />
                         {/* Company */} <col style={{ width: '9%' }} />
                         {/* Batch */}   <col style={{ width: '9.5%' }} />
-                        {/* Exp */}     <col style={{ width: '8%' }} />
+                        {/* Exp */}     <col style={{ width: '7%' }} />
                         {/* Per */}     <col style={{ width: '4.5%' }} />
                         {/* Qty */}     <col style={{ width: '5%' }} />
-                        {/* Rate */}    <col style={{ width: '10%' }} />
-                        {/* GST% */}    <col style={{ width: '5%' }} />
+                        {/* Rate */}    <col style={{ width: '8%' }} />
+                        {/* Disc% */}   <col style={{ width: '5%' }} />
+                        {/* GST% */}    <col style={{ width: '4.5%' }} />
                         {/* Amount */}  <col style={{ width: '12%' }} />
                         {/* Del */}     <col style={{ width: '2.5%' }} />
                     </colgroup>
@@ -1311,6 +1355,7 @@ ${styles}
                                 ['Per', 'center', '3px 1px'],
                                 ['Qty', 'center', '3px 1px'],
                                 ['Rate', 'right', '3px 3px'],
+                                ['Disc%', 'center', '3px 1px'],
                                 ['GST%', 'center', '3px 1px'],
                                 ['Amount', 'right', '3px 3px'],
                             ] as const).map(([label, align, pad]) => (
@@ -1411,6 +1456,13 @@ ${styles}
                                     <span className="print-val" style={{ textAlign: 'right' as const }}>{row.rate}</span>
                                 </td>
 
+                                {/* Disc% */}
+                                <td style={{ border: '1px solid #e8e8e8', padding: '1px 2px' }}>
+                                    <input type="number" min="0" max="100" step="0.1" className="b2b-input no-print" style={{ textAlign: 'center', fontSize: '0.72rem' }} value={row.discountPct ?? '0'}
+                                        onChange={e => handleRowChange(idx, 'discountPct', e.target.value)} onWheel={e => e.currentTarget.blur()} />
+                                    <span className="print-val" style={{ fontSize: '0.72rem' }}>{row.discountPct && parseFloat(row.discountPct) > 0 ? `${row.discountPct}%` : ''}</span>
+                                </td>
+
                                 {/* GST% */}
                                 <td style={{ border: '1px solid #e8e8e8', padding: '1px 2px' }}>
                                     <input type="number" className="b2b-input no-print" style={{ textAlign: 'center', fontSize: '0.72rem' }} value={row.gstPct}
@@ -1430,7 +1482,7 @@ ${styles}
                             </tr>
                         ))}
                         <tr style={{ background: '#f5f5f5', borderTop: '1.5px solid #333' }}>
-                            <td colSpan={9} style={{ border: '1px solid #ccc', padding: '4px 8px', textAlign: 'right' as const, fontWeight: 800, textTransform: 'uppercase' as const, letterSpacing: '0.04em', fontSize: '0.78rem' }}>Total</td>
+                            <td colSpan={10} style={{ border: '1px solid #ccc', padding: '4px 8px', textAlign: 'right' as const, fontWeight: 800, textTransform: 'uppercase' as const, letterSpacing: '0.04em', fontSize: '0.78rem' }}>Total</td>
                             <td style={{ border: '1px solid #ccc', padding: '4px 4px', textAlign: 'right' as const, fontWeight: 900, fontSize: '0.88rem' }}>{fmt(totalGross)}</td>
                             <td style={{ border: '1px solid #ccc' }}></td>
                         </tr>
@@ -1479,13 +1531,12 @@ ${styles}
                     {/* Col 2: Net Amount + Balance + Amount in Words */}
                     <div style={{ borderRight: '1px solid #aaa', display: 'flex', flexDirection: 'column' }}>
                         <div style={{ padding: '3px 6px', flex: 1, fontSize: '0.56rem', display: 'flex', flexDirection: 'column', gap: '1.5px' }}>
-                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', color: '#2E7D32' }}>
-                                <span>Discount (-)</span>
-                                <span style={{ display: 'flex', gap: '3px', alignItems: 'center' }}>
-                                    <input type="number" className="b2b-input no-print" style={{ width: '55px', textAlign: 'right', border: '1px solid #ccc', borderRadius: '3px', padding: '1px 3px', fontSize: '0.52rem' }} value={discount} onChange={e => setDiscount(e.target.value)} />
-                                    <span className="print-val">{discountAmt > 0 ? `-${fmt(discountAmt)}` : '—'}</span>
-                                </span>
-                            </div>
+                            {totalProductDiscount > 0 && (
+                                <div style={{ display: 'flex', justifyContent: 'space-between', color: '#2E7D32' }}>
+                                    <span>Total Discount (-)</span>
+                                    <span>-{fmt(totalProductDiscount)}</span>
+                                </div>
+                            )}
                             <div style={{ display: 'flex', justifyContent: 'space-between' }}>
                                 <span>Round Off</span><span>{fmt(roundOff)}</span>
                             </div>
@@ -1838,19 +1889,16 @@ ${styles}
                             )}
                         </div>
                     )}
-                    {/* Financial summary (reads precomputed totals; discount editable) */}
+                    {/* Financial summary (reads precomputed totals) */}
                     {showTotalsCol && (
                         <div style={{ padding: '6px 8px', fontSize: `${typ.baseFontPx - 1}px` }}>
                             {sm.showFreight && <div style={{ display: 'flex', justifyContent: 'space-between', padding: '1px 0' }}><span>{sm.freightLabel}</span><span>{fmt(freightCharges)}</span></div>}
                             {sm.showTotalQty && <div style={{ display: 'flex', justifyContent: 'space-between', padding: '1px 0' }}><span>TOT QTY</span><span>{totalQty}</span></div>}
                             {sm.showTotalFreeQty && <div style={{ display: 'flex', justifyContent: 'space-between', padding: '1px 0' }}><span>TOT FREE QTY</span><span>{totalFreeQty}</span></div>}
-                            {sm.showDiscount && (
-                                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '1px 0' }}>
-                                    <span>DISCOUNT AMT</span>
-                                    <span style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
-                                        <input type="number" className="b2b-input no-print" style={{ width: '64px', textAlign: 'right', border: '1px solid #ccc', borderRadius: '3px', padding: '1px 4px' }} value={discount} onChange={e => setDiscount(e.target.value)} />
-                                        <span className="print-val">{fmt(discountAmt)}</span>
-                                    </span>
+                            {sm.showDiscount && totalProductDiscount > 0 && (
+                                <div style={{ display: 'flex', justifyContent: 'space-between', padding: '1px 0', color: '#2E7D32' }}>
+                                    <span>TOTAL DISC</span>
+                                    <span>-{fmt(totalProductDiscount)}</span>
                                 </div>
                             )}
                             {sm.showGstAmount && <div style={{ display: 'flex', justifyContent: 'space-between', padding: '1px 0' }}><span>GST AMT</span><span>{fmt(totalTax)}</span></div>}
