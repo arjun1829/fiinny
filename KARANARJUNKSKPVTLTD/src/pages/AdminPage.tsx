@@ -86,7 +86,7 @@ export default function AdminPage() {
             if (!q) { setLoading(false); return; }
             try {
                 const querySnapshot = await getDocs(q);
-                const usersData = querySnapshot.docs.map(doc => ({
+                const usersData: any[] = querySnapshot.docs.map(doc => ({
                     id: doc.id,
                     ...doc.data()
                 }));
