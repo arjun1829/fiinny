@@ -6,7 +6,7 @@ import { firebaseConfig, db } from '../firebase';
 import { getTenantCollection } from '../utils/tenantPath';
 import { functionUrl } from '../utils/functionsUrl';
 import { logAudit } from '../utils/auditLog';
-import { Shield, ShieldAlert, UserCog, UserPlus, Loader2, Mail, Lock, User as UserIcon, Edit2, Trash2, X, Save, Store, Factory, Trash, KeyRound } from 'lucide-react';
+import { Shield, ShieldAlert, UserCog, UserPlus, Loader2, Mail, Lock, User as UserIcon, Edit2, Trash2, X, Save, Store, Factory, Trash, KeyRound, Eye, EyeOff, AlertCircle } from 'lucide-react';
 import RecentlyDeletedPage from './RecentlyDeletedPage';
 import { useAuth } from '../contexts/AuthContext';
 import type { UserRole } from '../contexts/AuthContext';
@@ -23,11 +23,17 @@ export default function AdminPage() {
     const [loading, setLoading] = useState(true);
     const [updatingId, setUpdatingId] = useState<string | null>(null);
 
+    // Doc ID of the currently logged-in user inside the users list (computed after load)
+    const [selfDocId, setSelfDocId] = useState<string | null>(null);
+
+    const [staffSearch, setStaffSearch] = useState('');
+
     // Create User States
     const [showCreateForm, setShowCreateForm] = useState(false);
     const [newName, setNewName] = useState('');
     const [newEmail, setNewEmail] = useState('');
     const [newPassword, setNewPassword] = useState('');
+    const [newPasswordVisible, setNewPasswordVisible] = useState(false);
     const [newRole, setNewRole] = useState<UserRole>('analyst');
     const [newDistricts, setNewDistricts] = useState<string[]>([]);
     const [districtInput, setDistrictInput] = useState('');
@@ -46,6 +52,7 @@ export default function AdminPage() {
     const [inviteRetailerPassword, setInviteRetailerPassword] = useState('');
     const [inviteRetailerId, setInviteRetailerId] = useState('');
     const [inviteRetailerLoading, setInviteRetailerLoading] = useState(false);
+    const [inviteRetailerShowPassword, setInviteRetailerShowPassword] = useState(false);
 
     // Invite Manufacturer States
     const [manufacturers, setManufacturers] = useState<any[]>([]);
@@ -84,6 +91,15 @@ export default function AdminPage() {
                     ...doc.data()
                 }));
                 setUsers(usersData);
+                // Identify the current user's doc by UID first, then fall back to
+                // case-insensitive email (handles accounts where the doc ID doesn't
+                // equal the Auth UID, e.g. legacy owner accounts).
+                const myDoc = usersData.find(u =>
+                    u.id === currentUser?.uid ||
+                    (currentUser?.email && u.email &&
+                     u.email.toLowerCase() === currentUser.email.toLowerCase())
+                );
+                setSelfDocId(myDoc?.id ?? null);
             } catch (error) {
                 console.error("Error fetching users: ", error);
             } finally {
@@ -160,6 +176,7 @@ export default function AdminPage() {
             setNewName('');
             setNewEmail('');
             setNewPassword('');
+            setNewPasswordVisible(false);
             setNewRole('analyst');
             setNewDistricts([]);
             setDistrictInput('');
@@ -238,7 +255,17 @@ export default function AdminPage() {
             }
 
             showToast('Retailer portal access created!', 'success');
-            setInviteRetailerEmail(''); setInviteRetailerPassword(''); setInviteRetailerId('');
+            setUsers(prev => [...prev, {
+                id: cred.user.uid,
+                email: inviteRetailerEmail,
+                name: retailer.name || 'Retailer',
+                role: 'retailer',
+                tenantId,
+                linkedId: inviteRetailerId,
+                assignedRetailers: [inviteRetailerId],
+                createdAt: new Date()
+            }]);
+            setInviteRetailerEmail(''); setInviteRetailerPassword(''); setInviteRetailerId(''); setInviteRetailerShowPassword(false);
         } catch (err: any) {
             if (err.code === 'auth/email-already-in-use') {
                 // Distinguish an already-invited user from an orphaned Auth account
@@ -380,6 +407,23 @@ export default function AdminPage() {
         }
     };
 
+    const handleRevokeRetailerAccess = async (userId: string, retailerName: string) => {
+        if (!window.confirm(`Remove portal access for "${retailerName}"? They will no longer be able to log in.`)) return;
+        setUpdatingId(userId);
+        try {
+            await deleteDoc(doc(db, 'users', userId));
+            setUsers(prev => prev.filter(u => u.id !== userId));
+            if (tenantId && currentUser) {
+                logAudit({ db, tenantId, userId: currentUser.uid, userName: userName || currentUser.email || 'Admin', userRole: userRole || 'admin', module: 'Manage Users', action: 'Delete', entityName: retailerName, entityId: userId, remarks: 'Retailer portal access revoked' });
+            }
+            showToast('Portal access revoked.', 'success');
+        } catch (err: any) {
+            showToast(err.message || 'Failed to revoke access.', 'error');
+        } finally {
+            setUpdatingId(null);
+        }
+    };
+
     const handleSaveDistricts = async (userId: string) => {
         setSavingDistricts(true);
         try {
@@ -394,7 +438,7 @@ export default function AdminPage() {
     };
 
     const handleDeleteUser = async (userId: string) => {
-        if (userId === currentUser?.uid) {
+        if (userId === selfDocId) {
             alert(t('admin.delete_mine_error'));
             return;
         }
@@ -415,6 +459,10 @@ export default function AdminPage() {
             setUpdatingId(null);
         }
     };
+
+    const invitedRetailerUsers = users.filter((u: any) => u.role === 'retailer');
+    const alreadyInvitedRetailerIds = new Set(invitedRetailerUsers.map((u: any) => u.linkedId));
+    const selectedRetailerAlreadyInvited = !!(inviteRetailerId && alreadyInvitedRetailerIds.has(inviteRetailerId));
 
     // Admit the admin role (plan-gated upstream; admin bypasses role matrix) plus any
     // role the business admin has explicitly granted 'admin' screen access in the Role Matrix.
@@ -447,68 +495,113 @@ export default function AdminPage() {
                 ))}
             </div>
 
-            {activeSection === 'staff' && (
-                <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: '1.5rem' }}>
-                    <button onClick={() => setShowCreateForm(!showCreateForm)} className="btn btn-primary animate-pulse" style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-                        <UserPlus size={18} /> {showCreateForm ? t('admin.cancel') : t('admin.create_user_button')}
-                    </button>
-                </div>)}
-
+            {activeSection === 'staff' && !showCreateForm && (
+                <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', marginBottom: '1.5rem' }}>
+                    <div style={{ position: 'relative', flex: 1, maxWidth: '320px' }}>
+                        <UserCog size={16} style={{ position: 'absolute', left: '0.85rem', top: '50%', transform: 'translateY(-50%)', color: 'var(--text-tertiary)', pointerEvents: 'none' }} />
+                        <input
+                            type="text"
+                            className="input-field"
+                            placeholder="Search by name or email…"
+                            value={staffSearch}
+                            onChange={e => setStaffSearch(e.target.value)}
+                            style={{ paddingLeft: '2.5rem', paddingRight: staffSearch ? '2.5rem' : undefined, height: '40px', fontSize: '0.875rem' }}
+                        />
+                        {staffSearch && (
+                            <button onClick={() => setStaffSearch('')} style={{ position: 'absolute', right: '0.75rem', top: '50%', transform: 'translateY(-50%)', background: 'none', border: 'none', cursor: 'pointer', color: 'var(--text-tertiary)', padding: 0, display: 'flex', alignItems: 'center' }}>
+                                <X size={15} />
+                            </button>
+                        )}
+                    </div>
+                    <div style={{ marginLeft: 'auto' }}>
+                        <button onClick={() => setShowCreateForm(true)} className="btn btn-primary" style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                            <UserPlus size={18} /> {t('admin.create_user_button')}
+                        </button>
+                    </div>
+                </div>
+            )}
 
             {showCreateForm && (
-                <div className="glass-panel animate-fade-in" style={{ padding: '2rem', marginBottom: '2rem', border: '1px solid var(--primary-light)' }}>
-                    <h2 style={{ fontSize: '1.25rem', marginBottom: '1.5rem', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-                        <UserPlus size={20} color="var(--primary-light)" /> {t('admin.create_title')}
-                    </h2>
+                <div className="glass-panel animate-fade-in" style={{ padding: '2rem', marginBottom: '2rem', border: '1px solid hsla(152, 60%, 40%, 0.3)' }}>
+                    {/* Form header */}
+                    <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', marginBottom: '1.5rem' }}>
+                        <div>
+                            <h2 style={{ fontSize: '1.2rem', margin: '0 0 0.2rem 0', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                                <UserPlus size={20} color="var(--primary-light)" /> {t('admin.create_title')}
+                            </h2>
+                            <p style={{ margin: 0, color: 'var(--text-tertiary)', fontSize: '0.84rem' }}>
+                                Staff members can be assigned roles to control what they can access.
+                            </p>
+                        </div>
+                        <button
+                            type="button"
+                            onClick={() => { setShowCreateForm(false); setCreateError(''); setNewPasswordVisible(false); }}
+                            style={{ background: 'transparent', border: 'none', color: 'var(--text-tertiary)', cursor: 'pointer', padding: '0.2rem', display: 'flex', alignItems: 'center', flexShrink: 0, marginLeft: '1rem' }}
+                            title="Close"
+                        >
+                            <X size={20} />
+                        </button>
+                    </div>
 
                     {createError && (
-                        <div style={{ padding: '0.75rem', background: 'hsla(0, 84%, 60%, 0.1)', color: 'var(--danger)', borderRadius: '8px', marginBottom: '1.5rem', fontSize: '0.875rem' }}>
-                            {createError}
+                        <div style={{ display: 'flex', gap: '0.6rem', padding: '0.75rem 1rem', background: 'hsla(0, 84%, 60%, 0.08)', color: 'var(--danger)', borderRadius: '8px', marginBottom: '1.5rem', fontSize: '0.875rem', border: '1px solid hsla(0, 84%, 60%, 0.2)', alignItems: 'flex-start' }}>
+                            <AlertCircle size={15} style={{ flexShrink: 0, marginTop: '1px' }} />
+                            <span>{createError}</span>
                         </div>
                     )}
 
-                    <form onSubmit={handleCreateUser} style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '1.5rem' }}>
-                        <div className="input-group" style={{ marginBottom: 0 }}>
-                            <label>{t('admin.full_name')}</label>
-                            <div style={{ position: 'relative' }}>
-                                <UserIcon size={18} style={{ position: 'absolute', left: '1rem', top: '50%', transform: 'translateY(-50%)', color: 'var(--text-tertiary)' }} />
-                                <input required type="text" className="input-field" style={{ paddingLeft: '2.75rem' }} placeholder="John Doe" value={newName} onChange={e => setNewName(e.target.value)} />
+                    <form onSubmit={handleCreateUser}>
+                        {/* Row 1: Identity */}
+                        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '1rem', marginBottom: '1rem' }}>
+                            <div className="input-group" style={{ marginBottom: 0 }}>
+                                <label>{t('admin.full_name')}</label>
+                                <div style={{ position: 'relative' }}>
+                                    <UserIcon size={18} style={{ position: 'absolute', left: '1rem', top: '50%', transform: 'translateY(-50%)', color: 'var(--text-tertiary)', pointerEvents: 'none' }} />
+                                    <input required type="text" className="input-field" style={{ paddingLeft: '2.75rem' }} placeholder="e.g. Priya Sharma" value={newName} onChange={e => setNewName(e.target.value)} />
+                                </div>
                             </div>
-                        </div>
-                        <div className="input-group" style={{ marginBottom: 0 }}>
-                            <label>{t('admin.email_address')}</label>
-                            <div style={{ position: 'relative' }}>
-                                <Mail size={18} style={{ position: 'absolute', left: '1rem', top: '50%', transform: 'translateY(-50%)', color: 'var(--text-tertiary)' }} />
-                                <input required type="email" className="input-field" style={{ paddingLeft: '2.75rem' }} placeholder="john@example.com" value={newEmail} onChange={e => setNewEmail(e.target.value)} />
+                            <div className="input-group" style={{ marginBottom: 0 }}>
+                                <label>{t('admin.email_address')}</label>
+                                <div style={{ position: 'relative' }}>
+                                    <Mail size={18} style={{ position: 'absolute', left: '1rem', top: '50%', transform: 'translateY(-50%)', color: 'var(--text-tertiary)', pointerEvents: 'none' }} />
+                                    <input required type="email" className="input-field" style={{ paddingLeft: '2.75rem' }} placeholder="staff@business.com" value={newEmail} onChange={e => setNewEmail(e.target.value)} />
+                                </div>
                             </div>
-                        </div>
-                        <div className="input-group" style={{ marginBottom: 0 }}>
-                            <label>{t('admin.password')}</label>
-                            <div style={{ position: 'relative' }}>
-                                <Lock size={18} style={{ position: 'absolute', left: '1rem', top: '50%', transform: 'translateY(-50%)', color: 'var(--text-tertiary)' }} />
-                                <input required type="password" minLength={6} className="input-field" style={{ paddingLeft: '2.75rem' }} placeholder="••••••••" value={newPassword} onChange={e => setNewPassword(e.target.value)} />
-                            </div>
-                        </div>
-                        <div className="input-group" style={{ marginBottom: 0 }}>
-                            <label>{t('admin.assign_role')}</label>
-                            <select className="input-field" value={newRole} onChange={e => { setNewRole(e.target.value as any); setNewDistricts([]); setDistrictInput(''); }}>
-                                <option value="analyst">{t('admin.role_analyst')}</option>
-                                <option value="admin">{t('admin.role_admin')}</option>
-                                <option value="sales">Sales</option>
-                                <option value="retailer">Retailer</option>
-                                <option value="manufacturer">Manufacturer</option>
-                                <option value="customer">Customer</option>
-                                {customRoles.length > 0 && (
-                                    <optgroup label="Custom Roles">
-                                        {customRoles.map(r => <option key={r.id} value={r.id}>{r.label}</option>)}
-                                    </optgroup>
-                                )}
-                            </select>
                         </div>
 
-                        {/* District assignment — only shown for sales role */}
+                        {/* Row 2: Credentials + Role */}
+                        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '1rem', marginBottom: newRole === 'sales' ? '1rem' : '1.5rem' }}>
+                            <div className="input-group" style={{ marginBottom: 0 }}>
+                                <label>{t('admin.password')} <span style={{ color: 'var(--text-tertiary)', fontWeight: 400, fontSize: '0.8rem' }}>(min 6 chars)</span></label>
+                                <div style={{ position: 'relative' }}>
+                                    <Lock size={18} style={{ position: 'absolute', left: '1rem', top: '50%', transform: 'translateY(-50%)', color: 'var(--text-tertiary)', pointerEvents: 'none' }} />
+                                    <input required type={newPasswordVisible ? 'text' : 'password'} minLength={6} className="input-field" style={{ paddingLeft: '2.75rem', paddingRight: '2.75rem' }} placeholder="••••••••" value={newPassword} onChange={e => setNewPassword(e.target.value)} />
+                                    <button type="button" onClick={() => setNewPasswordVisible(p => !p)} style={{ position: 'absolute', right: '0.75rem', top: '50%', transform: 'translateY(-50%)', background: 'none', border: 'none', cursor: 'pointer', color: 'var(--text-tertiary)', padding: 0, display: 'flex', alignItems: 'center' }} title={newPasswordVisible ? 'Hide password' : 'Show password'}>
+                                        {newPasswordVisible ? <EyeOff size={17} /> : <Eye size={17} />}
+                                    </button>
+                                </div>
+                            </div>
+                            <div className="input-group" style={{ marginBottom: 0 }}>
+                                <label>{t('admin.assign_role')}</label>
+                                <select className="input-field" value={newRole} onChange={e => { setNewRole(e.target.value as any); setNewDistricts([]); setDistrictInput(''); }}>
+                                    <option value="analyst">{t('admin.role_analyst')}</option>
+                                    <option value="admin">{t('admin.role_admin')}</option>
+                                    <option value="sales">Sales</option>
+                                    <option value="retailer">Retailer</option>
+                                    <option value="manufacturer">Manufacturer</option>
+                                    <option value="customer">Customer</option>
+                                    {customRoles.length > 0 && (
+                                        <optgroup label="Custom Roles">
+                                            {customRoles.map(r => <option key={r.id} value={r.id}>{r.label}</option>)}
+                                        </optgroup>
+                                    )}
+                                </select>
+                            </div>
+                        </div>
+
+                        {/* Row 3: Districts (sales only) */}
                         {newRole === 'sales' && (
-                            <div className="input-group" style={{ marginBottom: 0, gridColumn: '1 / -1' }}>
+                            <div className="input-group" style={{ marginBottom: '1.5rem' }}>
                                 <label>Assign Districts <span style={{ color: 'var(--text-tertiary)', fontWeight: 400 }}>(press Enter or comma to add)</span></label>
                                 {newDistricts.length > 0 && (
                                     <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.4rem', marginBottom: '0.5rem' }}>
@@ -543,9 +636,13 @@ export default function AdminPage() {
                             </div>
                         )}
 
-                        <div style={{ gridColumn: '1 / -1', display: 'flex', justifyContent: 'flex-end', marginTop: '0.5rem' }}>
-                            <button type="submit" className="btn btn-primary" disabled={createLoading} style={{ minWidth: '150px' }}>
-                                {createLoading ? <Loader2 size={18} className="animate-spin" /> : t('admin.create_button')}
+                        {/* Action row */}
+                        <div style={{ display: 'flex', gap: '0.75rem', justifyContent: 'flex-end', paddingTop: '1.25rem', borderTop: '1px solid var(--surface-border)' }}>
+                            <button type="button" onClick={() => { setShowCreateForm(false); setCreateError(''); setNewPasswordVisible(false); }} className="btn btn-secondary" style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                                <X size={16} /> {t('admin.cancel')}
+                            </button>
+                            <button type="submit" className="btn btn-primary" disabled={createLoading} style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '0.5rem', minWidth: '140px' }}>
+                                {createLoading ? <Loader2 size={18} className="animate-spin" /> : <><UserPlus size={16} /> {t('admin.create_button')}</>}
                             </button>
                         </div>
                     </form>
@@ -554,31 +651,141 @@ export default function AdminPage() {
 
             {/* Invite Retailer Section */}
             {activeSection === 'retailer' && (
-                <div className="glass-panel animate-fade-in" style={{ padding: '2rem', marginBottom: '2rem' }}>
-                    <h2 style={{ fontSize: '1.25rem', marginBottom: '0.5rem', display: 'flex', alignItems: 'center', gap: '0.5rem' }}><Store size={20} color="var(--primary-light)" /> Invite Retailer to Portal</h2>
-                    <p style={{ color: 'var(--text-secondary)', marginBottom: '1.5rem', fontSize: '0.9rem' }}>Create login credentials for a retailer so they can view their own orders and invoices.</p>
-                    <form onSubmit={handleInviteRetailer} style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '1rem' }}>
-                        <div className="input-group" style={{ marginBottom: 0 }}>
-                            <label>Select Retailer *</label>
-                            <select required className="input-field" value={inviteRetailerId} onChange={e => setInviteRetailerId(e.target.value)} style={{ appearance: 'auto' }}>
-                                <option value="">-- Choose Retailer --</option>
-                                {retailers.map(r => <option key={r.id} value={r.id}>{r.name} — {r.atPost || r.location}</option>)}
-                            </select>
+                <div className="animate-fade-in">
+                    {/* Create Access Form */}
+                    <div className="glass-panel" style={{ padding: '2rem', marginBottom: '1.5rem' }}>
+                        <h2 style={{ fontSize: '1.25rem', marginBottom: '0.25rem', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                            <Store size={20} color="var(--primary-light)" /> Invite Retailer to Portal
+                        </h2>
+                        <p style={{ color: 'var(--text-secondary)', margin: '0 0 1.25rem 0', fontSize: '0.9rem' }}>
+                            Create login credentials for a retailer so they can view their own orders and invoices via the Retailer Portal.
+                        </p>
+
+                        <div style={{ display: 'flex', gap: '0.6rem', padding: '0.75rem 1rem', background: 'hsla(220, 100%, 60%, 0.07)', border: '1px solid hsla(220, 100%, 60%, 0.2)', borderRadius: '8px', marginBottom: '1.5rem', fontSize: '0.84rem', color: 'var(--text-secondary)', alignItems: 'flex-start' }}>
+                            <AlertCircle size={15} style={{ color: 'hsla(220, 100%, 65%, 0.9)', flexShrink: 0, marginTop: '1px' }} />
+                            <span>Share the login email and temporary password directly with the retailer. Each retailer can only have one active portal account.</span>
                         </div>
-                        <div className="input-group" style={{ marginBottom: 0 }}>
-                            <label>Login Email *</label>
-                            <input required type="email" className="input-field" placeholder="retailer@shop.com" value={inviteRetailerEmail} onChange={e => setInviteRetailerEmail(e.target.value)} />
-                        </div>
-                        <div className="input-group" style={{ marginBottom: 0 }}>
-                            <label>Temporary Password *</label>
-                            <input required type="password" minLength={6} className="input-field" placeholder="Min 6 characters" value={inviteRetailerPassword} onChange={e => setInviteRetailerPassword(e.target.value)} />
-                        </div>
-                        <div style={{ display: 'flex', alignItems: 'flex-end' }}>
-                            <button type="submit" className="btn btn-primary" disabled={inviteRetailerLoading} style={{ width: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '0.5rem' }}>
+
+                        <form onSubmit={handleInviteRetailer}>
+                            <div className="input-group" style={{ marginBottom: '1rem' }}>
+                                <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                                    Select Retailer *
+                                    {selectedRetailerAlreadyInvited && (
+                                        <span style={{ fontSize: '0.74rem', padding: '0.1rem 0.5rem', borderRadius: '6px', background: 'hsla(38, 92%, 50%, 0.1)', color: 'hsla(38, 92%, 45%, 1)', border: '1px solid hsla(38, 92%, 50%, 0.35)', fontWeight: 600 }}>
+                                            Already invited
+                                        </span>
+                                    )}
+                                </label>
+                                <div style={{ position: 'relative' }}>
+                                    <Store size={18} style={{ position: 'absolute', left: '1rem', top: '50%', transform: 'translateY(-50%)', color: 'var(--text-tertiary)', pointerEvents: 'none' }} />
+                                    <select required className="input-field" value={inviteRetailerId} onChange={e => setInviteRetailerId(e.target.value)} style={{ appearance: 'auto', paddingLeft: '2.75rem', borderColor: selectedRetailerAlreadyInvited ? 'hsla(38, 92%, 50%, 0.5)' : undefined }}>
+                                        <option value="">-- Choose Retailer --</option>
+                                        {retailers.map(r => (
+                                            <option key={r.id} value={r.id}>
+                                                {r.name}{(r.atPost || r.location) ? ` — ${r.atPost || r.location}` : ''}{alreadyInvitedRetailerIds.has(r.id) ? ' ✓ Invited' : ''}
+                                            </option>
+                                        ))}
+                                    </select>
+                                </div>
+                                {selectedRetailerAlreadyInvited && (
+                                    <p style={{ margin: '0.35rem 0 0 0', fontSize: '0.8rem', color: 'hsla(38, 92%, 45%, 1)' }}>
+                                        This retailer already has portal access. Creating another account will result in a duplicate — use the list below to manage existing access.
+                                    </p>
+                                )}
+                            </div>
+
+                            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '1rem', marginBottom: '1.25rem' }}>
+                                <div className="input-group" style={{ marginBottom: 0 }}>
+                                    <label>Login Email *</label>
+                                    <div style={{ position: 'relative' }}>
+                                        <Mail size={18} style={{ position: 'absolute', left: '1rem', top: '50%', transform: 'translateY(-50%)', color: 'var(--text-tertiary)', pointerEvents: 'none' }} />
+                                        <input required type="email" className="input-field" style={{ paddingLeft: '2.75rem' }} placeholder="retailer@shop.com" value={inviteRetailerEmail} onChange={e => setInviteRetailerEmail(e.target.value)} />
+                                    </div>
+                                </div>
+                                <div className="input-group" style={{ marginBottom: 0 }}>
+                                    <label>Temporary Password * <span style={{ color: 'var(--text-tertiary)', fontWeight: 400, fontSize: '0.8rem' }}>(min 6 chars)</span></label>
+                                    <div style={{ position: 'relative' }}>
+                                        <Lock size={18} style={{ position: 'absolute', left: '1rem', top: '50%', transform: 'translateY(-50%)', color: 'var(--text-tertiary)', pointerEvents: 'none' }} />
+                                        <input required type={inviteRetailerShowPassword ? 'text' : 'password'} minLength={6} className="input-field" style={{ paddingLeft: '2.75rem', paddingRight: '2.75rem' }} placeholder="Min 6 characters" value={inviteRetailerPassword} onChange={e => setInviteRetailerPassword(e.target.value)} />
+                                        <button type="button" onClick={() => setInviteRetailerShowPassword(p => !p)} style={{ position: 'absolute', right: '0.75rem', top: '50%', transform: 'translateY(-50%)', background: 'none', border: 'none', cursor: 'pointer', color: 'var(--text-tertiary)', padding: 0, display: 'flex', alignItems: 'center' }} title={inviteRetailerShowPassword ? 'Hide password' : 'Show password'}>
+                                            {inviteRetailerShowPassword ? <EyeOff size={17} /> : <Eye size={17} />}
+                                        </button>
+                                    </div>
+                                </div>
+                            </div>
+
+                            <button type="submit" className="btn btn-primary" disabled={inviteRetailerLoading} style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
                                 {inviteRetailerLoading ? <Loader2 size={16} className="animate-spin" /> : <><UserPlus size={16} /> Create Access</>}
                             </button>
-                        </div>
-                    </form>
+                        </form>
+                    </div>
+
+                    {/* Previously Invited Retailers */}
+                    <div className="glass-panel" style={{ padding: '2rem' }}>
+                        <h3 style={{ fontSize: '1.1rem', margin: '0 0 1.25rem 0', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                            <Store size={18} color="var(--primary-light)" /> Previously Invited Retailers
+                            {invitedRetailerUsers.length > 0 && (
+                                <span style={{ fontSize: '0.78rem', padding: '0.15rem 0.6rem', borderRadius: '20px', background: 'var(--surface-raised)', color: 'var(--text-secondary)', fontWeight: 600 }}>
+                                    {invitedRetailerUsers.length}
+                                </span>
+                            )}
+                        </h3>
+                        {loading ? (
+                            <div style={{ textAlign: 'center', padding: '1.5rem', color: 'var(--text-secondary)', fontSize: '0.9rem' }}>Loading...</div>
+                        ) : invitedRetailerUsers.length === 0 ? (
+                            <div style={{ textAlign: 'center', padding: '2rem', color: 'var(--text-tertiary)', fontSize: '0.9rem' }}>
+                                No retailer portal accounts yet. Use the form above to invite a retailer.
+                            </div>
+                        ) : (
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
+                                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1.4fr auto auto', gap: '1rem', padding: '0.4rem 1rem', fontSize: '0.73rem', fontWeight: 700, color: 'var(--text-tertiary)', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
+                                    <span>Retailer</span>
+                                    <span>Login Email</span>
+                                    <span style={{ textAlign: 'center' }}>Status</span>
+                                    <span style={{ textAlign: 'right' }}>Actions</span>
+                                </div>
+                                {invitedRetailerUsers.map((u: any) => {
+                                    const linkedRetailer = retailers.find(r => r.id === u.linkedId);
+                                    return (
+                                        <div key={u.id} style={{ display: 'grid', gridTemplateColumns: '1fr 1.4fr auto auto', gap: '1rem', alignItems: 'center', padding: '0.9rem 1rem', background: 'var(--surface-base)', border: '1px solid var(--surface-border)', borderRadius: '10px' }}>
+                                            <div>
+                                                <div style={{ fontWeight: 600, fontSize: '0.9rem' }}>{u.name}</div>
+                                                {(linkedRetailer?.atPost || linkedRetailer?.location) && (
+                                                    <div style={{ fontSize: '0.78rem', color: 'var(--text-tertiary)', marginTop: '0.1rem' }}>{linkedRetailer.atPost || linkedRetailer.location}</div>
+                                                )}
+                                            </div>
+                                            <div style={{ fontSize: '0.88rem', color: 'var(--text-secondary)', wordBreak: 'break-all' }}>{u.email}</div>
+                                            <div>
+                                                <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.3rem', fontSize: '0.78rem', padding: '0.2rem 0.65rem', borderRadius: '20px', background: 'hsla(152, 60%, 40%, 0.1)', color: 'var(--primary-light)', border: '1px solid hsla(152, 60%, 40%, 0.25)', fontWeight: 600, whiteSpace: 'nowrap' }}>
+                                                    <span style={{ width: '6px', height: '6px', borderRadius: '50%', background: 'var(--primary-light)', display: 'inline-block' }} />
+                                                    Active
+                                                </span>
+                                            </div>
+                                            <div style={{ display: 'flex', gap: '0.5rem', justifyContent: 'flex-end' }}>
+                                                <button
+                                                    onClick={() => setEditUserForm({ id: u.id, name: u.name, email: u.email })}
+                                                    className="btn btn-secondary"
+                                                    style={{ padding: '0.4rem 0.75rem', fontSize: '0.8rem', display: 'flex', alignItems: 'center', gap: '0.3rem', whiteSpace: 'nowrap' }}
+                                                    title="Reset password"
+                                                >
+                                                    <KeyRound size={14} /> Password
+                                                </button>
+                                                <button
+                                                    onClick={() => handleRevokeRetailerAccess(u.id, u.name)}
+                                                    disabled={updatingId === u.id}
+                                                    className="btn"
+                                                    style={{ padding: '0.4rem 0.75rem', fontSize: '0.8rem', background: 'hsla(0, 84%, 60%, 0.08)', color: 'var(--danger)', border: '1px solid hsla(0, 84%, 60%, 0.25)', display: 'flex', alignItems: 'center', gap: '0.3rem', whiteSpace: 'nowrap' }}
+                                                    title="Revoke portal access"
+                                                >
+                                                    {updatingId === u.id ? <Loader2 size={14} className="animate-spin" /> : <><Trash2 size={14} /> Revoke</>}
+                                                </button>
+                                            </div>
+                                        </div>
+                                    );
+                                })}
+                            </div>
+                        )}
+                    </div>
                 </div>
             )}
 
@@ -688,133 +895,118 @@ export default function AdminPage() {
                 ) : users.length === 0 ? (
                     <div style={{ textAlign: 'center', padding: '2rem', color: 'var(--text-secondary)' }}>{t('admin.no_users')}</div>
                 ) : (
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
-                        {users.map((user, i) => (
-                            <div key={user.id} className={`animate-fade-in delay-${(i % 5)}00`} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '1.25rem', background: 'var(--surface-base)', border: '1px solid var(--surface-border)', borderRadius: '10px', animationFillMode: 'forwards' }}>
-                                <div style={{ display: 'flex', gap: '1.25rem', alignItems: 'center' }}>
-                                    <div style={{ width: '48px', height: '48px', borderRadius: '12px', background: 'var(--surface-raised)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--primary-light)' }}>
-                                        <UserCog size={24} />
-                                    </div>
-                                    <div>
-                                        <h3 style={{ margin: '0 0 0.25rem 0', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-                                            {user.name}
-                                            {user.id === currentUser?.uid && <span style={{ fontSize: '0.75rem', background: 'var(--surface-raised)', padding: '2px 6px', borderRadius: '4px', color: 'var(--text-secondary)', fontWeight: 'normal' }}>({t('admin.you')})</span>}
-                                        </h3>
-                                        <p style={{ margin: 0, color: 'var(--text-tertiary)', fontSize: '0.875rem' }}>{user.email}</p>
-                                    </div>
-                                </div>
+                    <div style={{ overflowX: 'auto' }}>
+                        <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.9rem' }}>
+                            <thead>
+                                <tr style={{ borderBottom: '2px solid var(--surface-border)' }}>
+                                    {['Name', 'Email', 'Role', 'Edit', 'Delete'].map(col => (
+                                        <th key={col} style={{ padding: '0.65rem 1rem', textAlign: col === 'Edit' || col === 'Delete' ? 'center' : 'left', fontWeight: 700, fontSize: '0.75rem', textTransform: 'uppercase', letterSpacing: '0.05em', color: 'var(--text-tertiary)', whiteSpace: 'nowrap' }}>
+                                            {col}
+                                        </th>
+                                    ))}
+                                </tr>
+                            </thead>
+                            <tbody>
+                                {users.filter(u => {
+                                    const q = staffSearch.toLowerCase();
+                                    return !q || u.name?.toLowerCase().includes(q) || u.email?.toLowerCase().includes(q);
+                                }).map((user) => (
+                                    <tr key={user.id} style={{ borderBottom: '1px solid var(--surface-border)' }}>
+                                        {/* Name */}
+                                        <td style={{ padding: '0.9rem 1rem', fontWeight: 600, whiteSpace: 'nowrap' }}>
+                                            {user.name || '—'}
+                                            {user.id === selfDocId && (
+                                                <span style={{ marginLeft: '0.4rem', fontSize: '0.72rem', background: 'var(--surface-raised)', padding: '1px 6px', borderRadius: '4px', color: 'var(--text-secondary)', fontWeight: 'normal' }}>
+                                                    {t('admin.you')}
+                                                </span>
+                                            )}
+                                        </td>
 
-                                <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem', alignItems: 'flex-end' }}>
-                                  <div style={{ display: 'flex', alignItems: 'center', gap: '1rem' }}>
-                                    <span style={{ fontSize: '0.875rem', color: 'var(--text-secondary)' }}>{t('admin.current_role')}</span>
-                                    <select
-                                        value={user.role}
-                                        onChange={(e) => handleRoleChange(user.id, e.target.value as any)}
-                                        disabled={updatingId === user.id}
-                                        style={{
-                                            padding: '0.5rem 1rem',
-                                            borderRadius: '8px',
-                                            background: user.role === 'admin' ? 'hsla(152, 60%, 40%, 0.1)' : 'var(--surface-raised)',
-                                            color: user.role === 'admin' ? 'var(--primary-light)' : 'var(--text-primary)',
-                                            border: '1px solid',
-                                            borderColor: user.role === 'admin' ? 'var(--primary)' : 'var(--surface-border)',
-                                            outline: 'none',
-                                            fontWeight: 600,
-                                            cursor: 'pointer'
-                                        }}
-                                    >
-                                        <option value="analyst">{t('common.analyst')}</option>
-                                        <option value="admin">{t('common.admin')}</option>
-                                        <option value="sales">Sales</option>
-                                        <option value="retailer">Retailer</option>
-                                        <option value="manufacturer">Manufacturer</option>
-                                        <option value="customer">Customer</option>
-                                        {customRoles.length > 0 && (
-                                            <optgroup label="Custom Roles">
-                                                {customRoles.map(r => <option key={r.id} value={r.id}>{r.label}</option>)}
-                                            </optgroup>
-                                        )}
-                                    </select>
+                                        {/* Email */}
+                                        <td style={{ padding: '0.9rem 1rem', color: 'var(--text-secondary)', fontSize: '0.875rem' }}>
+                                            {user.email || '—'}
+                                        </td>
 
-                                    <button
-                                        onClick={() => setEditUserForm({ id: user.id, name: user.name, email: user.email })}
-                                        className="btn btn-secondary"
-                                        style={{ padding: '0.5rem' }}
-                                        title={t('admin.edit_user')}
-                                    >
-                                        <Edit2 size={16} />
-                                    </button>
-                                    <button
-                                        onClick={() => handleDeleteUser(user.id)}
-                                        className="btn"
-                                        style={{ padding: '0.5rem', background: 'hsla(0, 84%, 60%, 0.1)', color: 'var(--danger)', border: '1px solid hsla(0, 84%, 60%, 0.3)' }}
-                                        title={t('admin.delete_user')}
-                                    >
-                                        <Trash2 size={16} />
-                                    </button>
-
-                                    {updatingId === user.id && (
-                                        <span style={{ color: 'var(--text-secondary)', fontSize: '0.875rem' }}>{t('admin.processing')}</span>
-                                    )}
-                                  </div>
-
-                                  {/* District display + inline editor for sales users */}
-                                  {user.role === 'sales' && editingDistrictsFor !== user.id && (
-                                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', flexWrap: 'wrap', justifyContent: 'flex-end' }}>
-                                      <span style={{ fontSize: '0.72rem', color: 'var(--text-tertiary)', fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.04em' }}>Districts:</span>
-                                      {(user.assignedDistricts || []).length === 0
-                                        ? <span style={{ fontSize: '0.75rem', color: 'var(--text-tertiary)' }}>None assigned</span>
-                                        : (user.assignedDistricts as string[]).map((d: string) => (
-                                          <span key={d} style={{ fontSize: '0.72rem', padding: '0.15rem 0.5rem', borderRadius: '8px', background: 'hsla(152,60%,40%,0.1)', color: 'var(--primary-light)', fontWeight: 600, border: '1px solid hsla(152,60%,40%,0.25)' }}>{d}</span>
-                                        ))
-                                      }
-                                      <button
-                                        onClick={() => { setEditingDistrictsFor(user.id); setEditDistrictTags(user.assignedDistricts || []); setEditDistrictInput(''); }}
-                                        style={{ fontSize: '0.72rem', padding: '0.15rem 0.55rem', borderRadius: '6px', border: '1px solid var(--surface-border)', background: 'transparent', color: 'var(--text-secondary)', cursor: 'pointer', fontFamily: 'inherit' }}
-                                      >Edit</button>
-                                    </div>
-                                  )}
-
-                                  {/* Inline district editor */}
-                                  {user.role === 'sales' && editingDistrictsFor === user.id && (
-                                    <div style={{ display: 'flex', flexDirection: 'column', gap: '0.4rem', alignItems: 'flex-end', minWidth: '280px' }}>
-                                      {editDistrictTags.length > 0 && (
-                                        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.3rem', justifyContent: 'flex-end' }}>
-                                          {editDistrictTags.map(d => (
-                                            <span key={d} style={{ display: 'inline-flex', alignItems: 'center', gap: '0.25rem', fontSize: '0.72rem', padding: '0.15rem 0.5rem', borderRadius: '8px', background: 'hsla(152,60%,40%,0.1)', color: 'var(--primary-light)', fontWeight: 600, border: '1px solid hsla(152,60%,40%,0.25)' }}>
-                                              {d}
-                                              <button type="button" onClick={() => setEditDistrictTags(p => p.filter(x => x !== d))} style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'inherit', padding: 0, lineHeight: 1 }}>×</button>
+                                        {/* Role */}
+                                        <td style={{ padding: '0.9rem 1rem' }}>
+                                            <span style={{
+                                                display: 'inline-block',
+                                                padding: '0.25rem 0.75rem',
+                                                borderRadius: '20px',
+                                                fontSize: '0.78rem',
+                                                fontWeight: 600,
+                                                textTransform: 'capitalize',
+                                                background: user.role === 'admin' ? 'hsla(152, 60%, 40%, 0.12)' : 'var(--surface-raised)',
+                                                color: user.role === 'admin' ? 'var(--primary-light)' : 'var(--text-secondary)',
+                                                border: '1px solid',
+                                                borderColor: user.role === 'admin' ? 'hsla(152, 60%, 40%, 0.3)' : 'var(--surface-border)',
+                                            }}>
+                                                {user.role || '—'}
                                             </span>
-                                          ))}
-                                        </div>
-                                      )}
-                                      <input
-                                        type="text"
-                                        className="input-field"
-                                        placeholder="Type district, press Enter"
-                                        value={editDistrictInput}
-                                        style={{ width: '100%', height: '32px', fontSize: '0.82rem' }}
-                                        onChange={e => setEditDistrictInput(e.target.value)}
-                                        onKeyDown={e => {
-                                          if (e.key === 'Enter' || e.key === ',') {
-                                            e.preventDefault();
-                                            const val = editDistrictInput.trim().replace(/,+$/, '');
-                                            if (val && !editDistrictTags.includes(val)) setEditDistrictTags(p => [...p, val]);
-                                            setEditDistrictInput('');
-                                          }
-                                        }}
-                                      />
-                                      <div style={{ display: 'flex', gap: '0.4rem' }}>
-                                        <button onClick={() => setEditingDistrictsFor(null)} style={{ fontSize: '0.78rem', padding: '0.3rem 0.75rem', borderRadius: '6px', border: '1px solid var(--surface-border)', background: 'transparent', color: 'var(--text-secondary)', cursor: 'pointer', fontFamily: 'inherit' }}>Cancel</button>
-                                        <button onClick={() => handleSaveDistricts(user.id)} disabled={savingDistricts} style={{ fontSize: '0.78rem', padding: '0.3rem 0.75rem', borderRadius: '6px', border: 'none', background: 'var(--primary-light)', color: '#fff', cursor: 'pointer', fontFamily: 'inherit', fontWeight: 600 }}>
-                                          {savingDistricts ? '…' : 'Save'}
-                                        </button>
-                                      </div>
-                                    </div>
-                                  )}
-                                </div>
-                            </div>
-                        ))}
+                                            {/* Districts sub-row for sales users */}
+                                            {user.role === 'sales' && (
+                                                <div style={{ marginTop: '0.4rem' }}>
+                                                    {editingDistrictsFor !== user.id ? (
+                                                        <div style={{ display: 'flex', alignItems: 'center', gap: '0.3rem', flexWrap: 'wrap' }}>
+                                                            {(user.assignedDistricts || []).length === 0
+                                                                ? <span style={{ fontSize: '0.72rem', color: 'var(--text-tertiary)' }}>No districts</span>
+                                                                : (user.assignedDistricts as string[]).map((d: string) => (
+                                                                    <span key={d} style={{ fontSize: '0.7rem', padding: '0.1rem 0.4rem', borderRadius: '6px', background: 'hsla(152,60%,40%,0.1)', color: 'var(--primary-light)', border: '1px solid hsla(152,60%,40%,0.25)' }}>{d}</span>
+                                                                ))
+                                                            }
+                                                            <button onClick={() => { setEditingDistrictsFor(user.id); setEditDistrictTags(user.assignedDistricts || []); setEditDistrictInput(''); }} style={{ fontSize: '0.7rem', padding: '0.1rem 0.45rem', borderRadius: '5px', border: '1px solid var(--surface-border)', background: 'transparent', color: 'var(--text-secondary)', cursor: 'pointer', fontFamily: 'inherit' }}>Edit</button>
+                                                        </div>
+                                                    ) : (
+                                                        <div style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem', minWidth: '220px' }}>
+                                                            {editDistrictTags.length > 0 && (
+                                                                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.25rem' }}>
+                                                                    {editDistrictTags.map(d => (
+                                                                        <span key={d} style={{ display: 'inline-flex', alignItems: 'center', gap: '0.2rem', fontSize: '0.7rem', padding: '0.1rem 0.4rem', borderRadius: '6px', background: 'hsla(152,60%,40%,0.1)', color: 'var(--primary-light)', border: '1px solid hsla(152,60%,40%,0.25)' }}>
+                                                                            {d}
+                                                                            <button type="button" onClick={() => setEditDistrictTags(p => p.filter(x => x !== d))} style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'inherit', padding: 0, lineHeight: 1 }}>×</button>
+                                                                        </span>
+                                                                    ))}
+                                                                </div>
+                                                            )}
+                                                            <input type="text" className="input-field" placeholder="Add district, press Enter" value={editDistrictInput} style={{ height: '28px', fontSize: '0.78rem' }} onChange={e => setEditDistrictInput(e.target.value)} onKeyDown={e => { if (e.key === 'Enter' || e.key === ',') { e.preventDefault(); const val = editDistrictInput.trim().replace(/,+$/, ''); if (val && !editDistrictTags.includes(val)) setEditDistrictTags(p => [...p, val]); setEditDistrictInput(''); } }} />
+                                                            <div style={{ display: 'flex', gap: '0.3rem' }}>
+                                                                <button onClick={() => setEditingDistrictsFor(null)} style={{ fontSize: '0.72rem', padding: '0.25rem 0.6rem', borderRadius: '5px', border: '1px solid var(--surface-border)', background: 'transparent', color: 'var(--text-secondary)', cursor: 'pointer', fontFamily: 'inherit' }}>Cancel</button>
+                                                                <button onClick={() => handleSaveDistricts(user.id)} disabled={savingDistricts} style={{ fontSize: '0.72rem', padding: '0.25rem 0.6rem', borderRadius: '5px', border: 'none', background: 'var(--primary-light)', color: '#fff', cursor: 'pointer', fontFamily: 'inherit', fontWeight: 600 }}>{savingDistricts ? '…' : 'Save'}</button>
+                                                            </div>
+                                                        </div>
+                                                    )}
+                                                </div>
+                                            )}
+                                        </td>
+
+                                        {/* Edit */}
+                                        <td style={{ padding: '0.9rem 1rem', textAlign: 'center' }}>
+                                            <button onClick={() => setEditUserForm({ id: user.id, name: user.name, email: user.email })} className="btn btn-secondary" style={{ padding: '0.4rem 0.75rem', fontSize: '0.8rem', display: 'inline-flex', alignItems: 'center', gap: '0.3rem' }} title={t('admin.edit_user')}>
+                                                <Edit2 size={14} /> Edit
+                                            </button>
+                                        </td>
+
+                                        {/* Delete */}
+                                        <td style={{ padding: '0.9rem 1rem', textAlign: 'center' }}>
+                                            {user.id === selfDocId ? (
+                                                <span style={{ fontSize: '0.78rem', color: 'var(--text-tertiary)' }}>—</span>
+                                            ) : (
+                                                <button onClick={() => handleDeleteUser(user.id)} disabled={updatingId === user.id} className="btn" style={{ padding: '0.4rem 0.75rem', fontSize: '0.8rem', background: 'hsla(0, 84%, 60%, 0.08)', color: 'var(--danger)', border: '1px solid hsla(0, 84%, 60%, 0.25)', display: 'inline-flex', alignItems: 'center', gap: '0.3rem' }} title={t('admin.delete_user')}>
+                                                    {updatingId === user.id ? <Loader2 size={14} className="animate-spin" /> : <><Trash2 size={14} /> Delete</>}
+                                                </button>
+                                            )}
+                                        </td>
+                                    </tr>
+                                ))}
+                                {users.filter(u => { const q = staffSearch.toLowerCase(); return !q || u.name?.toLowerCase().includes(q) || u.email?.toLowerCase().includes(q); }).length === 0 && (
+                                    <tr>
+                                        <td colSpan={5} style={{ padding: '2rem', textAlign: 'center', color: 'var(--text-tertiary)', fontSize: '0.9rem' }}>
+                                            No users match "{staffSearch}"
+                                        </td>
+                                    </tr>
+                                )}
+                            </tbody>
+                        </table>
                     </div>
                 )}
             </div>}
