@@ -1,0 +1,502 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 1600" font-family="system-ui, -apple-system, sans-serif">
+  <defs>
+    <marker id="arrow" markerWidth="10" markerHeight="7" refX="10" refY="3.5" orient="auto">
+      <polygon points="0 0, 10 3.5, 0 7" fill="#6b7280"/>
+    </marker>
+    <marker id="arrow-blue" markerWidth="10" markerHeight="7" refX="10" refY="3.5" orient="auto">
+      <polygon points="0 0, 10 3.5, 0 7" fill="#3b82f6"/>
+    </marker>
+    <marker id="arrow-green" markerWidth="10" markerHeight="7" refX="10" refY="3.5" orient="auto">
+      <polygon points="0 0, 10 3.5, 0 7" fill="#22c55e"/>
+    </marker>
+    <marker id="arrow-orange" markerWidth="10" markerHeight="7" refX="10" refY="3.5" orient="auto">
+      <polygon points="0 0, 10 3.5, 0 7" fill="#f97316"/>
+    </marker>
+    <filter id="shadow" x="-5%" y="-5%" width="110%" height="110%">
+      <feDropShadow dx="0" dy="2" stdDeviation="3" flood-color="#00000018"/>
+    </filter>
+  </defs>
+
+  <!-- Background -->
+  <rect width="1200" height="1600" fill="#f8fafc"/>
+
+  <!-- Title -->
+  <text x="600" y="44" text-anchor="middle" font-size="22" font-weight="700" fill="#0f172a">KrishiDukaan Web — Architecture Flow</text>
+  <text x="600" y="66" text-anchor="middle" font-size="13" fill="#64748b">Next.js 14 · Cloud Run · Firebase · Razorpay</text>
+
+  <!-- ═══════════════════════════════════════════
+       ROW 1: CLIENTS
+  ═══════════════════════════════════════════ -->
+  <text x="600" y="104" text-anchor="middle" font-size="11" font-weight="600" fill="#94a3b8" letter-spacing="1">CLIENTS</text>
+
+  <!-- Buyer -->
+  <rect x="60" y="112" width="150" height="64" rx="10" fill="#eff6ff" stroke="#93c5fd" stroke-width="1.5" filter="url(#shadow)"/>
+  <text x="135" y="136" text-anchor="middle" font-size="13" font-weight="600" fill="#1d4ed8">Buyer (Farmer)</text>
+  <text x="135" y="154" text-anchor="middle" font-size="11" fill="#3b82f6">Browser · Phone OTP</text>
+  <text x="135" y="168" text-anchor="middle" font-size="10" fill="#6b7280">Browse → Cart → Order</text>
+
+  <!-- Retailer -->
+  <rect x="260" y="112" width="150" height="64" rx="10" fill="#f0fdf4" stroke="#86efac" stroke-width="1.5" filter="url(#shadow)"/>
+  <text x="335" y="136" text-anchor="middle" font-size="13" font-weight="600" fill="#15803d">Seller (Retailer)</text>
+  <text x="335" y="154" text-anchor="middle" font-size="11" fill="#22c55e">Browser · Subscription</text>
+  <text x="335" y="168" text-anchor="middle" font-size="10" fill="#6b7280">/dashboard</text>
+
+  <!-- Manufacturer -->
+  <rect x="460" y="112" width="150" height="64" rx="10" fill="#fdf4ff" stroke="#d8b4fe" stroke-width="1.5" filter="url(#shadow)"/>
+  <text x="535" y="136" text-anchor="middle" font-size="13" font-weight="600" fill="#7e22ce">Manufacturer</text>
+  <text x="535" y="154" text-anchor="middle" font-size="11" fill="#a855f7">Browser · Phone OTP</text>
+  <text x="535" y="168" text-anchor="middle" font-size="10" fill="#6b7280">/dashboard/manufacturer</text>
+
+  <!-- Influencer -->
+  <rect x="660" y="112" width="150" height="64" rx="10" fill="#fff7ed" stroke="#fed7aa" stroke-width="1.5" filter="url(#shadow)"/>
+  <text x="735" y="136" text-anchor="middle" font-size="13" font-weight="600" fill="#c2410c">Influencer</text>
+  <text x="735" y="154" text-anchor="middle" font-size="11" fill="#f97316">Phone OTP · Paid Plan</text>
+  <text x="735" y="168" text-anchor="middle" font-size="10" fill="#6b7280">/influencer</text>
+
+  <!-- Super Admin -->
+  <rect x="860" y="112" width="150" height="64" rx="10" fill="#fef2f2" stroke="#fca5a5" stroke-width="1.5" filter="url(#shadow)"/>
+  <text x="935" y="136" text-anchor="middle" font-size="13" font-weight="600" fill="#dc2626">Super Admin</text>
+  <text x="935" y="154" text-anchor="middle" font-size="11" fill="#ef4444">Email/Password</text>
+  <text x="935" y="168" text-anchor="middle" font-size="10" fill="#6b7280">/admin</text>
+
+  <!-- Mobile Apps -->
+  <rect x="1060" y="112" width="110" height="64" rx="10" fill="#f1f5f9" stroke="#cbd5e1" stroke-width="1.5" filter="url(#shadow)"/>
+  <text x="1115" y="136" text-anchor="middle" font-size="13" font-weight="600" fill="#475569">Flutter</text>
+  <text x="1115" y="154" text-anchor="middle" font-size="11" fill="#64748b">Mobile App</text>
+  <text x="1115" y="168" text-anchor="middle" font-size="10" fill="#6b7280">sales_app</text>
+
+  <!-- Arrows from clients to Next.js -->
+  <line x1="135" y1="176" x2="135" y2="224" stroke="#6b7280" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <line x1="335" y1="176" x2="335" y2="224" stroke="#6b7280" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <line x1="535" y1="176" x2="535" y2="224" stroke="#6b7280" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <line x1="735" y1="176" x2="735" y2="224" stroke="#6b7280" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <line x1="935" y1="176" x2="935" y2="224" stroke="#6b7280" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <line x1="1115" y1="176" x2="1115" y2="224" stroke="#6b7280" stroke-width="1.5" stroke-dasharray="5,3" marker-end="url(#arrow)"/>
+
+  <!-- ═══════════════════════════════════════════
+       ROW 2: NEXT.JS SSR (Cloud Run)
+  ═══════════════════════════════════════════ -->
+  <text x="600" y="216" text-anchor="middle" font-size="11" font-weight="600" fill="#94a3b8" letter-spacing="1">NEXT.JS 14 — CLOUD RUN (SSR)</text>
+
+  <!-- Big Next.js box -->
+  <rect x="40" y="224" width="1120" height="310" rx="14" fill="white" stroke="#e2e8f0" stroke-width="2" filter="url(#shadow)"/>
+
+  <!-- Page Routes group -->
+  <rect x="56" y="240" width="480" height="130" rx="8" fill="#f8fafc" stroke="#e2e8f0" stroke-width="1.5"/>
+  <text x="296" y="258" text-anchor="middle" font-size="11" font-weight="600" fill="#64748b">PAGE ROUTES (SSR + Client Components)</text>
+
+  <rect x="68" y="264" width="100" height="40" rx="6" fill="#eff6ff" stroke="#bfdbfe" stroke-width="1"/>
+  <text x="118" y="281" text-anchor="middle" font-size="10" font-weight="600" fill="#1d4ed8">/ Home</text>
+  <text x="118" y="295" text-anchor="middle" font-size="9" fill="#6b7280">/shop /catalog</text>
+
+  <rect x="178" y="264" width="100" height="40" rx="6" fill="#f0fdf4" stroke="#bbf7d0" stroke-width="1"/>
+  <text x="228" y="281" text-anchor="middle" font-size="10" font-weight="600" fill="#15803d">/dashboard</text>
+  <text x="228" y="295" text-anchor="middle" font-size="9" fill="#6b7280">seller area</text>
+
+  <rect x="288" y="264" width="100" height="40" rx="6" fill="#fdf4ff" stroke="#e9d5ff" stroke-width="1"/>
+  <text x="338" y="281" text-anchor="middle" font-size="10" font-weight="600" fill="#7e22ce">/brand</text>
+  <text x="338" y="295" text-anchor="middle" font-size="9" fill="#6b7280">/stores /reels</text>
+
+  <rect x="398" y="264" width="130" height="40" rx="6" fill="#fef2f2" stroke="#fecaca" stroke-width="1"/>
+  <text x="463" y="281" text-anchor="middle" font-size="10" font-weight="600" fill="#dc2626">/admin</text>
+  <text x="463" y="295" text-anchor="middle" font-size="9" fill="#6b7280">super admin panel</text>
+
+  <!-- Sub-pages row 2 -->
+  <rect x="68" y="314" width="100" height="40" rx="6" fill="#fff7ed" stroke="#fed7aa" stroke-width="1"/>
+  <text x="118" y="331" text-anchor="middle" font-size="10" font-weight="600" fill="#c2410c">/login</text>
+  <text x="118" y="345" text-anchor="middle" font-size="9" fill="#6b7280">phone OTP</text>
+
+  <rect x="178" y="314" width="100" height="40" rx="6" fill="#f0fdf4" stroke="#bbf7d0" stroke-width="1"/>
+  <text x="228" y="331" text-anchor="middle" font-size="10" font-weight="600" fill="#15803d">/subscribe</text>
+  <text x="228" y="345" text-anchor="middle" font-size="9" fill="#6b7280">plan purchase</text>
+
+  <rect x="288" y="314" width="100" height="40" rx="6" fill="#eff6ff" stroke="#bfdbfe" stroke-width="1"/>
+  <text x="338" y="331" text-anchor="middle" font-size="10" font-weight="600" fill="#1d4ed8">/invoice</text>
+  <text x="338" y="345" text-anchor="middle" font-size="9" fill="#6b7280">PDF download</text>
+
+  <rect x="398" y="314" width="130" height="40" rx="6" fill="#f1f5f9" stroke="#cbd5e1" stroke-width="1"/>
+  <text x="463" y="331" text-anchor="middle" font-size="10" font-weight="600" fill="#475569">/influencer</text>
+  <text x="463" y="345" text-anchor="middle" font-size="9" fill="#6b7280">/sell /help /blog</text>
+
+  <!-- API Routes group -->
+  <rect x="556" y="240" width="588" height="130" rx="8" fill="#f8fafc" stroke="#e2e8f0" stroke-width="1.5"/>
+  <text x="850" y="258" text-anchor="middle" font-size="11" font-weight="600" fill="#64748b">API ROUTES (/app/api)</text>
+
+  <rect x="568" y="264" width="90" height="40" rx="6" fill="#eff6ff" stroke="#bfdbfe" stroke-width="1"/>
+  <text x="613" y="281" text-anchor="middle" font-size="10" font-weight="600" fill="#1d4ed8">orders/</text>
+  <text x="613" y="295" text-anchor="middle" font-size="9" fill="#6b7280">create · invoice</text>
+
+  <rect x="668" y="264" width="90" height="40" rx="6" fill="#f0fdf4" stroke="#bbf7d0" stroke-width="1"/>
+  <text x="713" y="281" text-anchor="middle" font-size="10" font-weight="600" fill="#15803d">payment/</text>
+  <text x="713" y="295" text-anchor="middle" font-size="9" fill="#6b7280">create · verify</text>
+
+  <rect x="768" y="264" width="90" height="40" rx="6" fill="#fff7ed" stroke="#fed7aa" stroke-width="1"/>
+  <text x="813" y="281" text-anchor="middle" font-size="10" font-weight="600" fill="#c2410c">seller/</text>
+  <text x="813" y="295" text-anchor="middle" font-size="9" fill="#6b7280">access · eligibility</text>
+
+  <rect x="868" y="264" width="90" height="40" rx="6" fill="#fdf4ff" stroke="#e9d5ff" stroke-width="1"/>
+  <text x="913" y="281" text-anchor="middle" font-size="10" font-weight="600" fill="#7e22ce">marketplace/</text>
+  <text x="913" y="295" text-anchor="middle" font-size="9" fill="#6b7280">rank · products</text>
+
+  <rect x="968" y="264" width="90" height="40" rx="6" fill="#fef2f2" stroke="#fecaca" stroke-width="1"/>
+  <text x="1013" y="281" text-anchor="middle" font-size="10" font-weight="600" fill="#dc2626">admin/</text>
+  <text x="1013" y="295" text-anchor="middle" font-size="9" fill="#6b7280">merge · audit</text>
+
+  <rect x="1068" y="264" width="66" height="40" rx="6" fill="#f1f5f9" stroke="#cbd5e1" stroke-width="1"/>
+  <text x="1101" y="281" text-anchor="middle" font-size="10" font-weight="600" fill="#475569">wa/</text>
+  <text x="1101" y="295" text-anchor="middle" font-size="9" fill="#6b7280">send · hook</text>
+
+  <rect x="568" y="314" width="90" height="40" rx="6" fill="#f1f5f9" stroke="#cbd5e1" stroke-width="1"/>
+  <text x="613" y="331" text-anchor="middle" font-size="10" font-weight="600" fill="#475569">webhooks/</text>
+  <text x="613" y="345" text-anchor="middle" font-size="9" fill="#6b7280">razorpay hook</text>
+
+  <rect x="668" y="314" width="90" height="40" rx="6" fill="#f0fdf4" stroke="#bbf7d0" stroke-width="1"/>
+  <text x="713" y="331" text-anchor="middle" font-size="10" font-weight="600" fill="#15803d">delivery/</text>
+  <text x="713" y="345" text-anchor="middle" font-size="9" fill="#6b7280">slab resolve</text>
+
+  <rect x="768" y="314" width="90" height="40" rx="6" fill="#fff7ed" stroke="#fed7aa" stroke-width="1"/>
+  <text x="813" y="331" text-anchor="middle" font-size="10" font-weight="600" fill="#c2410c">route/</text>
+  <text x="813" y="345" text-anchor="middle" font-size="9" fill="#6b7280">payout split</text>
+
+  <rect x="868" y="314" width="90" height="40" rx="6" fill="#eff6ff" stroke="#bfdbfe" stroke-width="1"/>
+  <text x="913" y="331" text-anchor="middle" font-size="10" font-weight="600" fill="#1d4ed8">analytics/</text>
+  <text x="913" y="345" text-anchor="middle" font-size="9" fill="#6b7280">GA4 + Firestore</text>
+
+  <rect x="968" y="314" width="90" height="40" rx="6" fill="#fdf4ff" stroke="#e9d5ff" stroke-width="1"/>
+  <text x="1013" y="331" text-anchor="middle" font-size="10" font-weight="600" fill="#7e22ce">reels/</text>
+  <text x="1013" y="345" text-anchor="middle" font-size="9" fill="#6b7280">rank · CRUD</text>
+
+  <rect x="1068" y="314" width="66" height="40" rx="6" fill="#fef2f2" stroke="#fecaca" stroke-width="1"/>
+  <text x="1101" y="331" text-anchor="middle" font-size="10" font-weight="600" fill="#dc2626">cron/</text>
+  <text x="1101" y="345" text-anchor="middle" font-size="9" fill="#6b7280">rollups</text>
+
+  <!-- Lib / Utils layer inside Next box -->
+  <rect x="56" y="390" width="1104" height="130" rx="8" fill="#f8fafc" stroke="#e2e8f0" stroke-width="1.5"/>
+  <text x="600" y="408" text-anchor="middle" font-size="11" font-weight="600" fill="#64748b">APP/LIB + APP/UTILS (Shared Server Logic)</text>
+
+  <rect x="68" y="416" width="130" height="36" rx="6" fill="white" stroke="#e2e8f0" stroke-width="1"/>
+  <text x="133" y="431" text-anchor="middle" font-size="10" font-weight="600" fill="#374151">marketplace-cards.ts</text>
+  <text x="133" y="445" text-anchor="middle" font-size="9" fill="#6b7280">product card resolution</text>
+
+  <rect x="208" y="416" width="130" height="36" rx="6" fill="white" stroke="#e2e8f0" stroke-width="1"/>
+  <text x="273" y="431" text-anchor="middle" font-size="10" font-weight="600" fill="#374151">invoice-pdf.ts</text>
+  <text x="273" y="445" text-anchor="middle" font-size="9" fill="#6b7280">Chromium PDF render</text>
+
+  <rect x="348" y="416" width="130" height="36" rx="6" fill="white" stroke="#e2e8f0" stroke-width="1"/>
+  <text x="413" y="431" text-anchor="middle" font-size="10" font-weight="600" fill="#374151">delivery.ts</text>
+  <text x="413" y="445" text-anchor="middle" font-size="9" fill="#6b7280">in/out-state slabs</text>
+
+  <rect x="488" y="416" width="130" height="36" rx="6" fill="white" stroke="#e2e8f0" stroke-width="1"/>
+  <text x="553" y="431" text-anchor="middle" font-size="10" font-weight="600" fill="#374151">pricing.ts / gst.ts</text>
+  <text x="553" y="445" text-anchor="middle" font-size="9" fill="#6b7280">variant pricing + GST</text>
+
+  <rect x="628" y="416" width="130" height="36" rx="6" fill="white" stroke="#e2e8f0" stroke-width="1"/>
+  <text x="693" y="431" text-anchor="middle" font-size="10" font-weight="600" fill="#374151">payments-mirror.ts</text>
+  <text x="693" y="445" text-anchor="middle" font-size="9" fill="#6b7280">Razorpay sync ledger</text>
+
+  <rect x="768" y="416" width="130" height="36" rx="6" fill="white" stroke="#e2e8f0" stroke-width="1"/>
+  <text x="833" y="431" text-anchor="middle" font-size="10" font-weight="600" fill="#374151">subscription-status.ts</text>
+  <text x="833" y="445" text-anchor="middle" font-size="9" fill="#6b7280">plan entitlement gate</text>
+
+  <rect x="908" y="416" width="130" height="36" rx="6" fill="white" stroke="#e2e8f0" stroke-width="1"/>
+  <text x="973" y="431" text-anchor="middle" font-size="10" font-weight="600" fill="#374151">wa-dispatch.ts</text>
+  <text x="973" y="445" text-anchor="middle" font-size="9" fill="#6b7280">WA notification router</text>
+
+  <rect x="1048" y="416" width="100" height="36" rx="6" fill="white" stroke="#e2e8f0" stroke-width="1"/>
+  <text x="1098" y="431" text-anchor="middle" font-size="10" font-weight="600" fill="#374151">marketplace-rank</text>
+  <text x="1098" y="445" text-anchor="middle" font-size="9" fill="#6b7280">product score</text>
+
+  <!-- Row 2 of lib -->
+  <rect x="68" y="460" width="130" height="36" rx="6" fill="white" stroke="#e2e8f0" stroke-width="1"/>
+  <text x="133" y="475" text-anchor="middle" font-size="10" font-weight="600" fill="#374151">firebase-admin.ts</text>
+  <text x="133" y="489" text-anchor="middle" font-size="9" fill="#6b7280">Admin SDK init</text>
+
+  <rect x="208" y="460" width="130" height="36" rx="6" fill="white" stroke="#e2e8f0" stroke-width="1"/>
+  <text x="273" y="475" text-anchor="middle" font-size="10" font-weight="600" fill="#374151">seller-auth.ts</text>
+  <text x="273" y="489" text-anchor="middle" font-size="9" fill="#6b7280">server auth check</text>
+
+  <rect x="348" y="460" width="130" height="36" rx="6" fill="white" stroke="#e2e8f0" stroke-width="1"/>
+  <text x="413" y="475" text-anchor="middle" font-size="10" font-weight="600" fill="#374151">order-reassignment.ts</text>
+  <text x="413" y="489" text-anchor="middle" font-size="9" fill="#6b7280">route order logic</text>
+
+  <rect x="488" y="460" width="130" height="36" rx="6" fill="white" stroke="#e2e8f0" stroke-width="1"/>
+  <text x="553" y="475" text-anchor="middle" font-size="10" font-weight="600" fill="#374151">referrals.ts</text>
+  <text x="553" y="489" text-anchor="middle" font-size="9" fill="#6b7280">referral tracking</text>
+
+  <rect x="628" y="460" width="130" height="36" rx="6" fill="white" stroke="#e2e8f0" stroke-width="1"/>
+  <text x="693" y="475" text-anchor="middle" font-size="10" font-weight="600" fill="#374151">ga4.ts</text>
+  <text x="693" y="489" text-anchor="middle" font-size="9" fill="#6b7280">GA4 Data API client</text>
+
+  <rect x="768" y="460" width="130" height="36" rx="6" fill="white" stroke="#e2e8f0" stroke-width="1"/>
+  <text x="833" y="475" text-anchor="middle" font-size="10" font-weight="600" fill="#374151">payout-sync.ts</text>
+  <text x="833" y="489" text-anchor="middle" font-size="9" fill="#6b7280">transfer reconcile</text>
+
+  <rect x="908" y="460" width="130" height="36" rx="6" fill="white" stroke="#e2e8f0" stroke-width="1"/>
+  <text x="973" y="475" text-anchor="middle" font-size="10" font-weight="600" fill="#374151">audit-log-service.ts</text>
+  <text x="973" y="489" text-anchor="middle" font-size="9" fill="#6b7280">platform audit trail</text>
+
+  <rect x="1048" y="460" width="100" height="36" rx="6" fill="white" stroke="#e2e8f0" stroke-width="1"/>
+  <text x="1098" y="475" text-anchor="middle" font-size="10" font-weight="600" fill="#374151">nearby.ts</text>
+  <text x="1098" y="489" text-anchor="middle" font-size="9" fill="#6b7280">geo proximity</text>
+
+  <!-- ═══════════════════════════════════════════
+       ROW 3: FIREBASE
+  ═══════════════════════════════════════════ -->
+  <text x="600" y="556" text-anchor="middle" font-size="11" font-weight="600" fill="#94a3b8" letter-spacing="1">FIREBASE PLATFORM</text>
+
+  <!-- Firebase big box -->
+  <rect x="40" y="564" width="860" height="220" rx="14" fill="white" stroke="#fed7aa" stroke-width="2" filter="url(#shadow)"/>
+
+  <!-- Firestore -->
+  <rect x="56" y="580" width="260" height="190" rx="8" fill="#fff7ed" stroke="#fed7aa" stroke-width="1.5"/>
+  <text x="186" y="598" text-anchor="middle" font-size="12" font-weight="700" fill="#c2410c">Cloud Firestore</text>
+
+  <text x="66" y="618" font-size="10" fill="#374151">📦 users/</text>
+  <text x="66" y="634" font-size="10" fill="#374151">📦 marketplaceCards/ → sellers/</text>
+  <text x="66" y="650" font-size="10" fill="#374151">📦 orders/ → statusHistory/</text>
+  <text x="66" y="666" font-size="10" fill="#374151">📦 subscriptions/</text>
+  <text x="66" y="682" font-size="10" fill="#374151">📦 razorpayPayments/ (mirror)</text>
+  <text x="66" y="698" font-size="10" fill="#374151">📦 waNotifications/</text>
+  <text x="66" y="714" font-size="10" fill="#374151">📦 reels/</text>
+  <text x="66" y="730" font-size="10" fill="#374151">📦 platformAuditLogs/</text>
+  <text x="66" y="746" font-size="10" fill="#374151">📦 conversations/ → messages/</text>
+
+  <!-- Firebase Auth -->
+  <rect x="326" y="580" width="180" height="190" rx="8" fill="#fff7ed" stroke="#fed7aa" stroke-width="1.5"/>
+  <text x="416" y="598" text-anchor="middle" font-size="12" font-weight="700" fill="#c2410c">Firebase Auth</text>
+  <text x="416" y="620" text-anchor="middle" font-size="10" fill="#374151">Phone OTP</text>
+  <text x="416" y="638" text-anchor="middle" font-size="10" fill="#374151">(buyer/seller/mfr)</text>
+  <text x="416" y="660" text-anchor="middle" font-size="10" fill="#374151">Email/Password</text>
+  <text x="416" y="678" text-anchor="middle" font-size="10" fill="#374151">(super admin)</text>
+  <text x="416" y="700" text-anchor="middle" font-size="10" fill="#6b7280">Custom Claims</text>
+  <text x="416" y="716" text-anchor="middle" font-size="10" fill="#6b7280">for role gates</text>
+
+  <!-- Firebase Storage -->
+  <rect x="516" y="580" width="180" height="190" rx="8" fill="#fff7ed" stroke="#fed7aa" stroke-width="1.5"/>
+  <text x="606" y="598" text-anchor="middle" font-size="12" font-weight="700" fill="#c2410c">Firebase Storage</text>
+  <text x="606" y="620" text-anchor="middle" font-size="10" fill="#374151">Product images</text>
+  <text x="606" y="638" text-anchor="middle" font-size="10" fill="#374151">Brand logos/banners</text>
+  <text x="606" y="656" text-anchor="middle" font-size="10" fill="#374151">Invoice PDFs</text>
+  <text x="606" y="674" text-anchor="middle" font-size="10" fill="#374151">Reel videos</text>
+  <text x="606" y="692" text-anchor="middle" font-size="10" fill="#374151">Help media</text>
+
+  <!-- Cloud Functions -->
+  <rect x="706" y="580" width="186" height="190" rx="8" fill="#fff7ed" stroke="#fed7aa" stroke-width="1.5"/>
+  <text x="799" y="598" text-anchor="middle" font-size="12" font-weight="700" fill="#c2410c">Cloud Functions</text>
+  <text x="799" y="618" text-anchor="middle" font-size="10" fill="#374151">onActiveUserPresence</text>
+  <text x="799" y="636" text-anchor="middle" font-size="10" fill="#374151">DAU/MAU rollups</text>
+  <text x="799" y="654" text-anchor="middle" font-size="10" fill="#374151">Sub expiry cron</text>
+  <text x="799" y="672" text-anchor="middle" font-size="10" fill="#374151">Order triggers</text>
+  <text x="799" y="690" text-anchor="middle" font-size="10" fill="#374151">Payout triggers</text>
+  <text x="799" y="708" text-anchor="middle" font-size="10" fill="#374151">WA notify triggers</text>
+  <text x="799" y="726" text-anchor="middle" font-size="10" fill="#374151">reels rank triggers</text>
+
+  <!-- ═══════════════════════════════════════════
+       ROW 3: EXTERNAL SERVICES (right side)
+  ═══════════════════════════════════════════ -->
+  <rect x="920" y="564" width="240" height="220" rx="14" fill="white" stroke="#c7d2fe" stroke-width="2" filter="url(#shadow)"/>
+  <text x="1040" y="582" text-anchor="middle" font-size="11" font-weight="600" fill="#94a3b8" letter-spacing="1">EXTERNAL SERVICES</text>
+
+  <!-- Razorpay -->
+  <rect x="934" y="590" width="212" height="52" rx="8" fill="#eff6ff" stroke="#93c5fd" stroke-width="1.5"/>
+  <text x="1040" y="608" text-anchor="middle" font-size="12" font-weight="700" fill="#1d4ed8">Razorpay</text>
+  <text x="1040" y="624" text-anchor="middle" font-size="10" fill="#374151">Payments · Route Payouts</text>
+  <text x="1040" y="638" text-anchor="middle" font-size="10" fill="#6b7280">Webhooks → /api/webhooks/razorpay</text>
+
+  <!-- WhatsApp -->
+  <rect x="934" y="652" width="212" height="52" rx="8" fill="#f0fdf4" stroke="#86efac" stroke-width="1.5"/>
+  <text x="1040" y="670" text-anchor="middle" font-size="12" font-weight="700" fill="#15803d">WhatsApp Business</text>
+  <text x="1040" y="686" text-anchor="middle" font-size="10" fill="#374151">OTP · Order Notifs · Campaigns</text>
+  <text x="1040" y="700" text-anchor="middle" font-size="10" fill="#6b7280">Meta Cloud API · /api/wa/webhook</text>
+
+  <!-- Google -->
+  <rect x="934" y="714" width="212" height="52" rx="8" fill="#fef2f2" stroke="#fca5a5" stroke-width="1.5"/>
+  <text x="1040" y="732" text-anchor="middle" font-size="12" font-weight="700" fill="#dc2626">Google</text>
+  <text x="1040" y="748" text-anchor="middle" font-size="10" fill="#374151">Maps · Places · GA4 Data API</text>
+  <text x="1040" y="762" text-anchor="middle" font-size="10" fill="#6b7280">Geo · Store maps · Analytics</text>
+
+  <!-- ═══════════════════════════════════════════
+       ROW 4: ORDER LIFECYCLE FLOW
+  ═══════════════════════════════════════════ -->
+  <text x="600" y="810" text-anchor="middle" font-size="11" font-weight="600" fill="#94a3b8" letter-spacing="1">ORDER LIFECYCLE FLOW</text>
+
+  <rect x="40" y="820" width="1120" height="80" rx="14" fill="white" stroke="#e2e8f0" stroke-width="2" filter="url(#shadow)"/>
+
+  <!-- Flow steps -->
+  <rect x="56" y="836" width="110" height="48" rx="8" fill="#eff6ff" stroke="#93c5fd" stroke-width="1.5"/>
+  <text x="111" y="856" text-anchor="middle" font-size="10" font-weight="600" fill="#1d4ed8">1. Add to Cart</text>
+  <text x="111" y="872" text-anchor="middle" font-size="9" fill="#6b7280">cartService.ts</text>
+
+  <line x1="166" y1="860" x2="186" y2="860" stroke="#3b82f6" stroke-width="2" marker-end="url(#arrow-blue)"/>
+
+  <rect x="186" y="836" width="130" height="48" rx="8" fill="#eff6ff" stroke="#93c5fd" stroke-width="1.5"/>
+  <text x="251" y="856" text-anchor="middle" font-size="10" font-weight="600" fill="#1d4ed8">2. Create Payment</text>
+  <text x="251" y="872" text-anchor="middle" font-size="9" fill="#6b7280">/api/payment/create-order</text>
+
+  <line x1="316" y1="860" x2="336" y2="860" stroke="#3b82f6" stroke-width="2" marker-end="url(#arrow-blue)"/>
+
+  <rect x="336" y="836" width="120" height="48" rx="8" fill="#eff6ff" stroke="#93c5fd" stroke-width="1.5"/>
+  <text x="396" y="856" text-anchor="middle" font-size="10" font-weight="600" fill="#1d4ed8">3. Razorpay</text>
+  <text x="396" y="872" text-anchor="middle" font-size="9" fill="#6b7280">checkout UI</text>
+
+  <line x1="456" y1="860" x2="476" y2="860" stroke="#3b82f6" stroke-width="2" marker-end="url(#arrow-blue)"/>
+
+  <rect x="476" y="836" width="130" height="48" rx="8" fill="#f0fdf4" stroke="#86efac" stroke-width="1.5"/>
+  <text x="541" y="856" text-anchor="middle" font-size="10" font-weight="600" fill="#15803d">4. Webhook Capture</text>
+  <text x="541" y="872" text-anchor="middle" font-size="9" fill="#6b7280">/api/webhooks/razorpay</text>
+
+  <line x1="606" y1="860" x2="626" y2="860" stroke="#22c55e" stroke-width="2" marker-end="url(#arrow-green)"/>
+
+  <rect x="626" y="836" width="130" height="48" rx="8" fill="#f0fdf4" stroke="#86efac" stroke-width="1.5"/>
+  <text x="691" y="856" text-anchor="middle" font-size="10" font-weight="600" fill="#15803d">5. Create Order Doc</text>
+  <text x="691" y="872" text-anchor="middle" font-size="9" fill="#6b7280">create-cart-order API</text>
+
+  <line x1="756" y1="860" x2="776" y2="860" stroke="#22c55e" stroke-width="2" marker-end="url(#arrow-green)"/>
+
+  <rect x="776" y="836" width="120" height="48" rx="8" fill="#fff7ed" stroke="#fed7aa" stroke-width="1.5"/>
+  <text x="836" y="856" text-anchor="middle" font-size="10" font-weight="600" fill="#c2410c">6. WA Notify</text>
+  <text x="836" y="872" text-anchor="middle" font-size="9" fill="#6b7280">seller + buyer</text>
+
+  <line x1="896" y1="860" x2="916" y2="860" stroke="#f97316" stroke-width="2" marker-end="url(#arrow-orange)"/>
+
+  <rect x="916" y="836" width="120" height="48" rx="8" fill="#f0fdf4" stroke="#86efac" stroke-width="1.5"/>
+  <text x="976" y="856" text-anchor="middle" font-size="10" font-weight="600" fill="#15803d">7. Fulfill → Deliver</text>
+  <text x="976" y="872" text-anchor="middle" font-size="9" fill="#6b7280">seller dashboard</text>
+
+  <line x1="1036" y1="860" x2="1056" y2="860" stroke="#22c55e" stroke-width="2" marker-end="url(#arrow-green)"/>
+
+  <rect x="1056" y="836" width="90" height="48" rx="8" fill="#f0fdf4" stroke="#86efac" stroke-width="1.5"/>
+  <text x="1101" y="856" text-anchor="middle" font-size="10" font-weight="600" fill="#15803d">8. Payout</text>
+  <text x="1101" y="872" text-anchor="middle" font-size="9" fill="#6b7280">route/split</text>
+
+  <!-- ═══════════════════════════════════════════
+       ROW 5: AUTH FLOW
+  ═══════════════════════════════════════════ -->
+  <text x="600" y="926" text-anchor="middle" font-size="11" font-weight="600" fill="#94a3b8" letter-spacing="1">AUTH &amp; ROLE ROUTING</text>
+
+  <rect x="40" y="934" width="1120" height="130" rx="14" fill="white" stroke="#e2e8f0" stroke-width="2" filter="url(#shadow)"/>
+
+  <!-- Auth box -->
+  <rect x="56" y="950" width="180" height="100" rx="8" fill="#fff7ed" stroke="#fed7aa" stroke-width="1.5"/>
+  <text x="146" y="968" text-anchor="middle" font-size="12" font-weight="700" fill="#c2410c">Firebase Auth</text>
+  <text x="146" y="986" text-anchor="middle" font-size="10" fill="#374151">Phone OTP → JWT</text>
+  <text x="146" y="1002" text-anchor="middle" font-size="10" fill="#374151">ID Token → Cookie</text>
+  <text x="146" y="1018" text-anchor="middle" font-size="10" fill="#374151">Admin SDK verify</text>
+  <text x="146" y="1034" text-anchor="middle" font-size="10" fill="#374151">on each API request</text>
+
+  <line x1="236" y1="1000" x2="266" y2="1000" stroke="#6b7280" stroke-width="1.5" marker-end="url(#arrow)"/>
+
+  <!-- Role check -->
+  <rect x="266" y="950" width="180" height="100" rx="8" fill="#f8fafc" stroke="#e2e8f0" stroke-width="1.5"/>
+  <text x="356" y="968" text-anchor="middle" font-size="12" font-weight="700" fill="#374151">Role Check</text>
+  <text x="356" y="988" text-anchor="middle" font-size="10" fill="#374151">users/{uid}.role</text>
+  <text x="356" y="1004" text-anchor="middle" font-size="10" fill="#374151">buyer | retailer</text>
+  <text x="356" y="1020" text-anchor="middle" font-size="10" fill="#374151">manufacturer | influencer</text>
+  <text x="356" y="1036" text-anchor="middle" font-size="10" fill="#374151">superAdmin</text>
+
+  <line x1="446" y1="1000" x2="476" y2="1000" stroke="#6b7280" stroke-width="1.5" marker-end="url(#arrow)"/>
+
+  <!-- Subscription gate -->
+  <rect x="476" y="950" width="180" height="100" rx="8" fill="#f0fdf4" stroke="#86efac" stroke-width="1.5"/>
+  <text x="566" y="968" text-anchor="middle" font-size="12" font-weight="700" fill="#15803d">Subscription Gate</text>
+  <text x="566" y="988" text-anchor="middle" font-size="10" fill="#374151">/api/seller/access</text>
+  <text x="566" y="1004" text-anchor="middle" font-size="10" fill="#374151">reads subscriptions/{uid}</text>
+  <text x="566" y="1020" text-anchor="middle" font-size="10" fill="#374151">expired → 403</text>
+  <text x="566" y="1036" text-anchor="middle" font-size="10" fill="#374151">active → pass</text>
+
+  <line x1="656" y1="1000" x2="686" y2="1000" stroke="#6b7280" stroke-width="1.5" marker-end="url(#arrow)"/>
+
+  <!-- Route destinations -->
+  <rect x="686" y="950" width="460" height="100" rx="8" fill="#f8fafc" stroke="#e2e8f0" stroke-width="1.5"/>
+  <text x="916" y="968" text-anchor="middle" font-size="12" font-weight="700" fill="#374151">Post-Login Redirect</text>
+
+  <rect x="698" y="976" width="90" height="30" rx="5" fill="#eff6ff" stroke="#bfdbfe" stroke-width="1"/>
+  <text x="743" y="991" text-anchor="middle" font-size="9" font-weight="600" fill="#1d4ed8">buyer → /</text>
+  <text x="743" y="1002" text-anchor="middle" font-size="9" fill="#6b7280">home feed</text>
+
+  <rect x="798" y="976" width="90" height="30" rx="5" fill="#f0fdf4" stroke="#bbf7d0" stroke-width="1"/>
+  <text x="843" y="991" text-anchor="middle" font-size="9" font-weight="600" fill="#15803d">seller → /dashboard</text>
+  <text x="843" y="1002" text-anchor="middle" font-size="9" fill="#6b7280">sub check first</text>
+
+  <rect x="898" y="976" width="90" height="30" rx="5" fill="#fdf4ff" stroke="#e9d5ff" stroke-width="1"/>
+  <text x="943" y="991" text-anchor="middle" font-size="9" font-weight="600" fill="#7e22ce">mfr → /dashboard</text>
+  <text x="943" y="1002" text-anchor="middle" font-size="9" fill="#6b7280">/manufacturer</text>
+
+  <rect x="998" y="976" width="90" height="30" rx="5" fill="#fef2f2" stroke="#fecaca" stroke-width="1"/>
+  <text x="1043" y="991" text-anchor="middle" font-size="9" font-weight="600" fill="#dc2626">admin → /admin</text>
+  <text x="1043" y="1002" text-anchor="middle" font-size="9" fill="#6b7280">email/pw flow</text>
+
+  <rect x="1098" y="976" width="38" height="30" rx="5" fill="#fff7ed" stroke="#fed7aa" stroke-width="1"/>
+  <text x="1117" y="994" text-anchor="middle" font-size="9" font-weight="600" fill="#c2410c">/infl</text>
+
+  <!-- ═══════════════════════════════════════════
+       ROW 6: INFRA
+  ═══════════════════════════════════════════ -->
+  <text x="600" y="1092" text-anchor="middle" font-size="11" font-weight="600" fill="#94a3b8" letter-spacing="1">INFRASTRUCTURE &amp; DEPLOY</text>
+
+  <rect x="40" y="1100" width="1120" height="140" rx="14" fill="white" stroke="#e2e8f0" stroke-width="2" filter="url(#shadow)"/>
+
+  <rect x="56" y="1116" width="260" height="110" rx="8" fill="#f8fafc" stroke="#e2e8f0" stroke-width="1.5"/>
+  <text x="186" y="1134" text-anchor="middle" font-size="12" font-weight="700" fill="#374151">Cloud Run (SSR)</text>
+  <text x="186" y="1152" text-anchor="middle" font-size="10" fill="#374151">Node 20 · Next.js server</text>
+  <text x="186" y="1168" text-anchor="middle" font-size="10" fill="#374151">Env from .env (not apphosting.yaml)</text>
+  <text x="186" y="1184" text-anchor="middle" font-size="10" fill="#374151">Headless Chromium (invoices)</text>
+  <text x="186" y="1200" text-anchor="middle" font-size="10" fill="#374151">Noto fonts bundled (Marathi/Hindi/₹)</text>
+  <text x="186" y="1216" text-anchor="middle" font-size="10" fill="#374151">build ID → update-prompt.tsx</text>
+
+  <rect x="326" y="1116" width="260" height="110" rx="8" fill="#f8fafc" stroke="#e2e8f0" stroke-width="1.5"/>
+  <text x="456" y="1134" text-anchor="middle" font-size="12" font-weight="700" fill="#374151">Firestore Security Rules</text>
+  <text x="456" y="1152" text-anchor="middle" font-size="10" fill="#374151">Client reads: allow rules</text>
+  <text x="456" y="1168" text-anchor="middle" font-size="10" fill="#374151">Server writes: Admin SDK (bypass)</text>
+  <text x="456" y="1184" text-anchor="middle" font-size="10" fill="#374151">platformAuditLogs: append-only</text>
+  <text x="456" y="1200" text-anchor="middle" font-size="10" fill="#374151">salesTeam: gated by RBAC role</text>
+  <text x="456" y="1216" text-anchor="middle" font-size="10" fill="#374151">Storage rules: uid-namespaced</text>
+
+  <rect x="596" y="1116" width="260" height="110" rx="8" fill="#f8fafc" stroke="#e2e8f0" stroke-width="1.5"/>
+  <text x="726" y="1134" text-anchor="middle" font-size="12" font-weight="700" fill="#374151">CI / Scripts</text>
+  <text x="726" y="1152" text-anchor="middle" font-size="10" fill="#374151">scripts/ — admin data migrations</text>
+  <text x="726" y="1168" text-anchor="middle" font-size="10" fill="#374151">backfill-canonical-ids</text>
+  <text x="726" y="1184" text-anchor="middle" font-size="10" fill="#374151">geocode-all-stores</text>
+  <text x="726" y="1200" text-anchor="middle" font-size="10" fill="#374151">fix-retailer-geocode</text>
+  <text x="726" y="1216" text-anchor="middle" font-size="10" fill="#374151">reconcile-subscription-revenue</text>
+
+  <rect x="866" y="1116" width="274" height="110" rx="8" fill="#f8fafc" stroke="#e2e8f0" stroke-width="1.5"/>
+  <text x="1003" y="1134" text-anchor="middle" font-size="12" font-weight="700" fill="#374151">Other Apps in Repo</text>
+  <text x="1003" y="1152" text-anchor="middle" font-size="10" fill="#374151">mobile/ — Flutter buyer app</text>
+  <text x="1003" y="1168" text-anchor="middle" font-size="10" fill="#374151">sales_app/ — Flutter seller app</text>
+  <text x="1003" y="1184" text-anchor="middle" font-size="10" fill="#374151">functions/ — Cloud Functions (Node)</text>
+  <text x="1003" y="1200" text-anchor="middle" font-size="10" fill="#374151">Share Firestore + Auth + Storage</text>
+  <text x="1003" y="1216" text-anchor="middle" font-size="10" fill="#374151">Same delivery.ts resolver</text>
+
+  <!-- ═══════════════════════════════════════════
+       VERTICAL ARROWS: Next.js ↔ Firebase
+  ═══════════════════════════════════════════ -->
+  <!-- Next.js SSR to Firestore -->
+  <line x1="300" y1="534" x2="186" y2="564" stroke="#f97316" stroke-width="1.5" stroke-dasharray="5,3" marker-end="url(#arrow-orange)"/>
+  <text x="225" y="556" font-size="9" fill="#f97316">Admin SDK reads/writes</text>
+
+  <!-- Next.js to Razorpay -->
+  <line x1="900" y1="534" x2="1000" y2="564" stroke="#3b82f6" stroke-width="1.5" stroke-dasharray="5,3" marker-end="url(#arrow-blue)"/>
+  <text x="905" y="556" font-size="9" fill="#3b82f6">create-order / webhook</text>
+
+  <!-- Next.js to WA -->
+  <line x1="1000" y1="534" x2="1040" y2="634" stroke="#22c55e" stroke-width="1.5" stroke-dasharray="5,3" marker-end="url(#arrow-green)"/>
+
+  <!-- Legend -->
+  <rect x="40" y="1264" width="1120" height="70" rx="10" fill="#f8fafc" stroke="#e2e8f0" stroke-width="1.5"/>
+  <text x="600" y="1282" text-anchor="middle" font-size="11" font-weight="600" fill="#64748b">LEGEND</text>
+  <line x1="60" y1="1308" x2="100" y2="1308" stroke="#3b82f6" stroke-width="2" marker-end="url(#arrow-blue)"/>
+  <text x="108" y="1312" font-size="10" fill="#374151">Payment flow</text>
+  <line x1="220" y1="1308" x2="260" y2="1308" stroke="#22c55e" stroke-width="2" marker-end="url(#arrow-green)"/>
+  <text x="268" y="1312" font-size="10" fill="#374151">Order / fulfillment flow</text>
+  <line x1="420" y1="1308" x2="460" y2="1308" stroke="#f97316" stroke-width="2" marker-end="url(#arrow-orange)"/>
+  <text x="468" y="1312" font-size="10" fill="#374151">Notification flow</text>
+  <line x1="620" y1="1308" x2="660" y2="1308" stroke="#6b7280" stroke-width="1.5" stroke-dasharray="5,3" marker-end="url(#arrow)"/>
+  <text x="668" y="1312" font-size="10" fill="#374151">Server SDK / internal call</text>
+  <line x1="860" y1="1308" x2="900" y2="1308" stroke="#6b7280" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <text x="908" y="1312" font-size="10" fill="#374151">Client request</text>
+
+  <!-- Footer -->
+  <text x="600" y="1360" text-anchor="middle" font-size="10" fill="#94a3b8">KrishiDukaan-V2 · Next.js 14 App Router · Fiinny Platform</text>
+</svg>

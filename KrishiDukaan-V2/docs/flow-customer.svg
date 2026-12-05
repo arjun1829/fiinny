@@ -1,0 +1,141 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 480" font-family="system-ui, -apple-system, sans-serif">
+  <defs>
+    <marker id="arr" markerWidth="8" markerHeight="6" refX="8" refY="3" orient="auto">
+      <polygon points="0 0, 8 3, 0 6" fill="#3b82f6"/>
+    </marker>
+    <marker id="arr-g" markerWidth="8" markerHeight="6" refX="8" refY="3" orient="auto">
+      <polygon points="0 0, 8 3, 0 6" fill="#22c55e"/>
+    </marker>
+    <marker id="arr-o" markerWidth="8" markerHeight="6" refX="8" refY="3" orient="auto">
+      <polygon points="0 0, 8 3, 0 6" fill="#f97316"/>
+    </marker>
+    <filter id="sh"><feDropShadow dx="0" dy="2" stdDeviation="3" flood-color="#00000014"/></filter>
+  </defs>
+
+  <rect width="900" height="480" fill="#f8fafc"/>
+
+  <!-- Title -->
+  <text x="450" y="34" text-anchor="middle" font-size="18" font-weight="700" fill="#0f172a">Customer Journey Flow</text>
+  <text x="450" y="54" text-anchor="middle" font-size="12" fill="#64748b">Farmer / Buyer — KrishiDukaan Web</text>
+
+  <!-- ── ROW 1: Discovery ── -->
+  <text x="30" y="88" font-size="10" font-weight="600" fill="#94a3b8" letter-spacing="1">DISCOVERY</text>
+
+  <rect x="30" y="96" width="120" height="52" rx="8" fill="#eff6ff" stroke="#93c5fd" stroke-width="1.5" filter="url(#sh)"/>
+  <text x="90" y="117" text-anchor="middle" font-size="11" font-weight="600" fill="#1d4ed8">Home Feed</text>
+  <text x="90" y="132" text-anchor="middle" font-size="10" fill="#6b7280">/  · hub filter</text>
+  <text x="90" y="143" text-anchor="middle" font-size="9" fill="#94a3b8">geo-personalised</text>
+
+  <line x1="150" y1="122" x2="178" y2="122" stroke="#3b82f6" stroke-width="1.5" marker-end="url(#arr)"/>
+
+  <rect x="178" y="96" width="120" height="52" rx="8" fill="#eff6ff" stroke="#93c5fd" stroke-width="1.5" filter="url(#sh)"/>
+  <text x="238" y="117" text-anchor="middle" font-size="11" font-weight="600" fill="#1d4ed8">Browse Catalog</text>
+  <text x="238" y="132" text-anchor="middle" font-size="10" fill="#6b7280">/shop · /catalog</text>
+  <text x="238" y="143" text-anchor="middle" font-size="9" fill="#94a3b8">category · search</text>
+
+  <line x1="298" y1="122" x2="326" y2="122" stroke="#3b82f6" stroke-width="1.5" marker-end="url(#arr)"/>
+
+  <rect x="326" y="96" width="120" height="52" rx="8" fill="#eff6ff" stroke="#93c5fd" stroke-width="1.5" filter="url(#sh)"/>
+  <text x="386" y="117" text-anchor="middle" font-size="11" font-weight="600" fill="#1d4ed8">Product Detail</text>
+  <text x="386" y="132" text-anchor="middle" font-size="10" fill="#6b7280">variants · price</text>
+  <text x="386" y="143" text-anchor="middle" font-size="9" fill="#94a3b8">resolveVariant()</text>
+
+  <line x1="446" y1="122" x2="474" y2="122" stroke="#3b82f6" stroke-width="1.5" marker-end="url(#arr)"/>
+
+  <rect x="474" y="96" width="130" height="52" rx="8" fill="#eff6ff" stroke="#93c5fd" stroke-width="1.5" filter="url(#sh)"/>
+  <text x="539" y="117" text-anchor="middle" font-size="11" font-weight="600" fill="#1d4ed8">Store / Brand Page</text>
+  <text x="539" y="132" text-anchor="middle" font-size="10" fill="#6b7280">/stores · /brand</text>
+  <text x="539" y="143" text-anchor="middle" font-size="9" fill="#94a3b8">map · videos · reels</text>
+
+  <line x1="604" y1="122" x2="632" y2="122" stroke="#3b82f6" stroke-width="1.5" marker-end="url(#arr)"/>
+
+  <rect x="632" y="96" width="120" height="52" rx="8" fill="#fff7ed" stroke="#fed7aa" stroke-width="1.5" filter="url(#sh)"/>
+  <text x="692" y="117" text-anchor="middle" font-size="11" font-weight="600" fill="#c2410c">Phone OTP Login</text>
+  <text x="692" y="132" text-anchor="middle" font-size="10" fill="#6b7280">Firebase Auth</text>
+  <text x="692" y="143" text-anchor="middle" font-size="9" fill="#94a3b8">WA OTP / SMS</text>
+
+  <!-- ── ROW 2: Purchase ── -->
+  <text x="30" y="178" font-size="10" font-weight="600" fill="#94a3b8" letter-spacing="1">PURCHASE</text>
+
+  <rect x="30" y="186" width="120" height="52" rx="8" fill="#f0fdf4" stroke="#86efac" stroke-width="1.5" filter="url(#sh)"/>
+  <text x="90" y="207" text-anchor="middle" font-size="11" font-weight="600" fill="#15803d">Add to Cart</text>
+  <text x="90" y="222" text-anchor="middle" font-size="10" fill="#6b7280">cartService.ts</text>
+  <text x="90" y="233" text-anchor="middle" font-size="9" fill="#94a3b8">Firestore cart doc</text>
+
+  <line x1="150" y1="212" x2="178" y2="212" stroke="#22c55e" stroke-width="1.5" marker-end="url(#arr-g)"/>
+
+  <rect x="178" y="186" width="120" height="52" rx="8" fill="#f0fdf4" stroke="#86efac" stroke-width="1.5" filter="url(#sh)"/>
+  <text x="238" y="207" text-anchor="middle" font-size="11" font-weight="600" fill="#15803d">Delivery Address</text>
+  <text x="238" y="222" text-anchor="middle" font-size="10" fill="#6b7280">pincode check</text>
+  <text x="238" y="233" text-anchor="middle" font-size="9" fill="#94a3b8">slab resolve</text>
+
+  <line x1="298" y1="212" x2="326" y2="212" stroke="#22c55e" stroke-width="1.5" marker-end="url(#arr-g)"/>
+
+  <rect x="326" y="186" width="120" height="52" rx="8" fill="#f0fdf4" stroke="#86efac" stroke-width="1.5" filter="url(#sh)"/>
+  <text x="386" y="207" text-anchor="middle" font-size="11" font-weight="600" fill="#15803d">Checkout</text>
+  <text x="386" y="222" text-anchor="middle" font-size="10" fill="#6b7280">GST · delivery</text>
+  <text x="386" y="233" text-anchor="middle" font-size="9" fill="#94a3b8">cart-pricing.ts</text>
+
+  <line x1="446" y1="212" x2="474" y2="212" stroke="#22c55e" stroke-width="1.5" marker-end="url(#arr-g)"/>
+
+  <rect x="474" y="186" width="130" height="52" rx="8" fill="#f0fdf4" stroke="#86efac" stroke-width="1.5" filter="url(#sh)"/>
+  <text x="539" y="207" text-anchor="middle" font-size="11" font-weight="600" fill="#15803d">Razorpay Checkout</text>
+  <text x="539" y="222" text-anchor="middle" font-size="10" fill="#6b7280">create-order API</text>
+  <text x="539" y="233" text-anchor="middle" font-size="9" fill="#94a3b8">UPI / card / wallet</text>
+
+  <line x1="604" y1="212" x2="632" y2="212" stroke="#22c55e" stroke-width="1.5" marker-end="url(#arr-g)"/>
+
+  <rect x="632" y="186" width="120" height="52" rx="8" fill="#f0fdf4" stroke="#86efac" stroke-width="1.5" filter="url(#sh)"/>
+  <text x="692" y="207" text-anchor="middle" font-size="11" font-weight="600" fill="#15803d">Order Placed</text>
+  <text x="692" y="222" text-anchor="middle" font-size="10" fill="#6b7280">webhook → Firestore</text>
+  <text x="692" y="233" text-anchor="middle" font-size="9" fill="#94a3b8">WA confirm notif</text>
+
+  <!-- ── ROW 3: Post-Order ── -->
+  <text x="30" y="268" font-size="10" font-weight="600" fill="#94a3b8" letter-spacing="1">POST-ORDER</text>
+
+  <rect x="30" y="276" width="120" height="52" rx="8" fill="#fff7ed" stroke="#fed7aa" stroke-width="1.5" filter="url(#sh)"/>
+  <text x="90" y="297" text-anchor="middle" font-size="11" font-weight="600" fill="#c2410c">Track Order</text>
+  <text x="90" y="312" text-anchor="middle" font-size="10" fill="#6b7280">/my-orders</text>
+  <text x="90" y="323" text-anchor="middle" font-size="9" fill="#94a3b8">live status updates</text>
+
+  <line x1="150" y1="302" x2="178" y2="302" stroke="#f97316" stroke-width="1.5" marker-end="url(#arr-o)"/>
+
+  <rect x="178" y="276" width="120" height="52" rx="8" fill="#fff7ed" stroke="#fed7aa" stroke-width="1.5" filter="url(#sh)"/>
+  <text x="238" y="297" text-anchor="middle" font-size="11" font-weight="600" fill="#c2410c">WA Updates</text>
+  <text x="238" y="312" text-anchor="middle" font-size="10" fill="#6b7280">accepted · shipped</text>
+  <text x="238" y="323" text-anchor="middle" font-size="9" fill="#94a3b8">wa-dispatch.ts</text>
+
+  <line x1="298" y1="302" x2="326" y2="302" stroke="#f97316" stroke-width="1.5" marker-end="url(#arr-o)"/>
+
+  <rect x="326" y="276" width="120" height="52" rx="8" fill="#fff7ed" stroke="#fed7aa" stroke-width="1.5" filter="url(#sh)"/>
+  <text x="386" y="297" text-anchor="middle" font-size="11" font-weight="600" fill="#c2410c">Delivered</text>
+  <text x="386" y="312" text-anchor="middle" font-size="10" fill="#6b7280">status: delivered</text>
+  <text x="386" y="323" text-anchor="middle" font-size="9" fill="#94a3b8">seller marks done</text>
+
+  <line x1="446" y1="302" x2="474" y2="302" stroke="#f97316" stroke-width="1.5" marker-end="url(#arr-o)"/>
+
+  <rect x="474" y="276" width="130" height="52" rx="8" fill="#fff7ed" stroke="#fed7aa" stroke-width="1.5" filter="url(#sh)"/>
+  <text x="539" y="297" text-anchor="middle" font-size="11" font-weight="600" fill="#c2410c">Download Invoice</text>
+  <text x="539" y="312" text-anchor="middle" font-size="10" fill="#6b7280">/invoice · PDF</text>
+  <text x="539" y="323" text-anchor="middle" font-size="9" fill="#94a3b8">Chromium render</text>
+
+  <line x1="604" y1="302" x2="632" y2="302" stroke="#f97316" stroke-width="1.5" marker-end="url(#arr-o)"/>
+
+  <rect x="632" y="276" width="120" height="52" rx="8" fill="#fff7ed" stroke="#fed7aa" stroke-width="1.5" filter="url(#sh)"/>
+  <text x="692" y="297" text-anchor="middle" font-size="11" font-weight="600" fill="#c2410c">Call / Directions</text>
+  <text x="692" y="312" text-anchor="middle" font-size="10" fill="#6b7280">store page</text>
+  <text x="692" y="323" text-anchor="middle" font-size="9" fill="#94a3b8">Google Maps API</text>
+
+  <!-- ── Firestore + WA note ── -->
+  <rect x="30" y="358" width="740" height="50" rx="8" fill="white" stroke="#e2e8f0" stroke-width="1.5"/>
+  <text x="400" y="378" text-anchor="middle" font-size="10" font-weight="600" fill="#374151">Firebase Layer</text>
+  <text x="400" y="396" text-anchor="middle" font-size="10" fill="#6b7280">Auth (phone OTP) · Firestore (cart, orders, users) · Storage (product images) · Cloud Functions (order triggers, WA notify)</text>
+
+  <rect x="790" y="358" width="80" height="50" rx="8" fill="#f0fdf4" stroke="#86efac" stroke-width="1.5"/>
+  <text x="830" y="378" text-anchor="middle" font-size="10" font-weight="600" fill="#15803d">Razorpay</text>
+  <text x="830" y="396" text-anchor="middle" font-size="10" fill="#6b7280">payments</text>
+
+  <!-- Footer -->
+  <text x="450" y="460" text-anchor="middle" font-size="10" fill="#94a3b8">KrishiDukaan · Customer Flow · Next.js 14 SSR on Cloud Run</text>
+</svg>
