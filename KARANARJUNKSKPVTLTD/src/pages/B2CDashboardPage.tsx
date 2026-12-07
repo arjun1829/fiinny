@@ -300,7 +300,7 @@ export default function B2CDashboardPage() {
             )}
 
             <div style={{ textAlign: 'center', marginTop: '1.5rem' }}>
-                <Link to="/order-history" style={{ color: 'var(--primary-light)', textDecoration: 'none', fontWeight: 600, fontSize: '0.9rem' }}>
+                <Link to="/pos#order-history" style={{ color: 'var(--primary-light)', textDecoration: 'none', fontWeight: 600, fontSize: '0.9rem' }}>
                     View All Orders in History →
                 </Link>
             </div>
