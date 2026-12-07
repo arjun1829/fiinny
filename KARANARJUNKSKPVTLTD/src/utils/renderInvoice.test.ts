@@ -153,15 +153,33 @@ describe('renderInvoiceHtml — design-driven path (custom designs)', () => {
     });
 
     it('renders the configurable financial summary lines and toggles discount', () => {
-        const withDiscount = renderInvoiceHtml(sampleOrder, sampleBranding, custom());
-        expect(withDiscount).toContain('DISCOUNT AMT');
+        // The discount line only renders when the invoice actually has a discount.
+        const discounted = { ...sampleOrder, totalProductDiscount: 250 };
+
+        const withDiscount = renderInvoiceHtml(discounted, sampleBranding, custom());
+        expect(withDiscount).toContain('TOTAL DISC');
+        expect(withDiscount).toContain('-250.00');
         expect(withDiscount).toContain('GST AMT');
         expect(withDiscount).toContain('TOT QTY');
 
-        const noDiscount = renderInvoiceHtml(sampleOrder, sampleBranding, custom({
+        const noDiscount = renderInvoiceHtml(discounted, sampleBranding, custom({
             summary: { ...getDefaultInvoiceDesign('b2b_a4').summary!, showDiscount: false },
         }));
-        expect(noDiscount).not.toContain('DISCOUNT AMT');
+        expect(noDiscount).not.toContain('TOTAL DISC');
+    });
+
+    it('hides the discount line when the invoice has no discount', () => {
+        // sampleOrder: discountAmount 0 and no totalProductDiscount.
+        const html = renderInvoiceHtml(sampleOrder, sampleBranding, custom());
+        expect(html).not.toContain('TOTAL DISC');
+        expect(html).toContain('GST AMT');
+    });
+
+    it('falls back to the legacy discountAmount on invoices saved before per-row discounts', () => {
+        const legacy = { ...sampleOrder, discountAmount: 120 };
+        const html = renderInvoiceHtml(legacy, sampleBranding, custom());
+        expect(html).toContain('TOTAL DISC');
+        expect(html).toContain('-120.00');
     });
 
     it('derives total quantity from the real line items (never fabricated)', () => {

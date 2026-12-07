@@ -26,7 +26,9 @@ export function buildB2BInvoiceHtml(o: Record<string, any>, branding: Partial<In
     const cgst = Number(o.cgst ?? 0);
     const sgst = Number(o.sgst ?? 0);
     const totalTax = Number(o.totalTax ?? 0);
-    const discountAmount = Number(o.discountAmount ?? 0);
+    // For new invoices totalProductDiscount is the per-row sum; fall back to
+    // legacy discountAmount for historical invoices saved before this change.
+    const discountAmount = Number(o.totalProductDiscount ?? o.discountAmount ?? 0);
     const roundOff = Number(o.roundOff ?? 0);
     const totalGross = Number(o.lineItems?.reduce((s: number, r: any) => s + (Number(r.grossAmount) || 0), 0) ?? 0);
 
@@ -47,6 +49,7 @@ export function buildB2BInvoiceHtml(o: Record<string, any>, branding: Partial<In
             <td style="text-align:center;border:1px solid #222;padding:2px 3px;font-size:0.78rem">${esc(r.boxQty)}</td>
             <td style="text-align:center;font-weight:600;border:1px solid #222;padding:2px 3px;font-size:0.78rem">${esc(r.quantity)}</td>
             <td style="text-align:center;border:1px solid #222;padding:2px 3px;font-size:0.78rem">${esc(r.rate)}</td>
+            <td style="text-align:center;border:1px solid #222;padding:2px 3px;font-size:0.78rem">${Number(r.discountPct) > 0 ? `${r.discountPct}%` : ''}</td>
             <td style="text-align:center;font-weight:600;border:1px solid #222;padding:2px 3px;font-size:0.78rem">${r.grossAmount ? fmt(Number(r.grossAmount)) : ''}</td>
         </tr>`).join('');
 
@@ -135,13 +138,14 @@ export function buildB2BInvoiceHtml(o: Record<string, any>, branding: Partial<In
           <th style="width:52px">Box Qty</th>
           <th style="width:54px">Qty</th>
           <th style="width:62px">RATE</th>
+          <th style="width:54px">Disc %</th>
           <th style="width:82px">Gross Amount</th>
         </tr>
       </thead>
       <tbody>
         ${lineRows}
         <tr style="font-weight:700;background:#f9f9f9">
-          <td colspan="11" style="text-align:right;padding-right:8px;border:1px solid #222;font-size:0.78rem">TOTAL</td>
+          <td colspan="12" style="text-align:right;padding-right:8px;border:1px solid #222;font-size:0.78rem">TOTAL</td>
           <td style="text-align:center;border:1px solid #222;font-size:0.78rem">${fmt(totalGross)}</td>
         </tr>
       </tbody>
@@ -183,7 +187,7 @@ export function buildB2BInvoiceHtml(o: Record<string, any>, branding: Partial<In
       <div style="display:flex;justify-content:space-between"><span>Output CGST@${halfPct}%</span><span>${fmt(cgst)}</span></div>
       <div style="display:flex;justify-content:space-between"><span>Output SGST@${halfPct}%</span><span>${fmt(sgst)}</span></div>
       <div style="display:flex;justify-content:space-between"><span>Round Off</span><span>${fmt(roundOff)}</span></div>
-      <div style="display:flex;justify-content:space-between"><span>Discount (-)</span><span>${fmt(discountAmount)}</span></div>
+      ${discountAmount > 0 ? `<div style="display:flex;justify-content:space-between;color:#2e7d32"><span>Total Discount (-)</span><span>-${fmt(discountAmount)}</span></div>` : ''}
       <div style="border-top:2px solid #111;margin-top:4px;padding-top:4px;display:flex;justify-content:space-between;font-weight:900;font-size:1rem">
         <span>NET AMOUNT</span><span>₹${netAmount.toLocaleString('en-IN')}</span>
       </div>
