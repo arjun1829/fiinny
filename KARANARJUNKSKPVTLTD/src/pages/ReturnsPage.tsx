@@ -26,6 +26,9 @@ interface LineItem {
   quantity: number;
   unit?: string;
   mrp?: number;
+  rate?: number;         // B2B GST-exclusive unit rate
+  discountPct?: number;  // B2B line discount %
+  grossAmount?: number;  // B2B computed taxable per line
   amount?: number;
   gstPct?: number;
 }
@@ -41,8 +44,12 @@ interface SalesOrder {
   district?: string;
   retailerId?: string;
   invoiceType?: string;
-  paymentMethod?: string;
+  paymentMethod?: string;   // B2C: 'Khata' | 'Cash' | 'UPI' …
+  modeOfPayment?: string;   // B2B: 'Cash' | 'Credit' …
+  amountPaid?: number;
+  paymentStatus?: string;   // B2B: 'Paid' | 'Partial' | 'Pending'
   grandTotal?: number;
+  netAmount?: number;
   createdAt?: any;
   invoiceDate?: string;
   status?: string;
@@ -79,7 +86,18 @@ function isB2C(o: { invoiceType?: string; orderNumber?: string }): boolean {
   return o.invoiceType !== 'B2B_GST' && !(o.orderNumber || '').startsWith('SO-');
 }
 
-const lineRate = (li: LineItem): number => Number(li.mrp) || 0;
+// B2C: mrp is GST-inclusive. B2B: rate is GST-exclusive (tax added separately).
+// Returns the GST-inclusive unit figure used for the return amount calculation.
+function lineReturnUnit(li: LineItem, b2b: boolean): number {
+  if (b2b) {
+    const rate = Number(li.rate) || Number(li.mrp) || 0;
+    const disc = Number(li.discountPct) || 0;
+    const gst = Number(li.gstPct) || 0;
+    const netRate = rate * (1 - disc / 100);
+    return netRate * (1 + gst / 100);
+  }
+  return Number(li.mrp) || 0;
+}
 const lineGst = (li: LineItem): number => (typeof li.gstPct === 'number' ? li.gstPct : 5);
 const fmtINR = (n: number) => `₹${(Number.isFinite(n) ? n : 0).toLocaleString('en-IN', { maximumFractionDigits: 2 })}`;
 
@@ -123,7 +141,6 @@ export default function ReturnsPage() {
     getDoc(getTenantDoc(db, tenantId, 'salesOrders', orderId)).then(snap => {
       if (!snap.exists()) { showToast('That bill could not be found.', 'error'); return; }
       const data = { id: snap.id, ...snap.data() } as SalesOrder;
-      if (!isB2C(data)) { showToast('Only B2C bills can be returned.', 'error'); return; }
       if (data.deleted || String(data.status || '').toLowerCase() === 'cancelled') { showToast('This bill is cancelled and cannot be returned.', 'error'); return; }
       selectOrder(data);
     }).catch(() => {});
@@ -158,8 +175,7 @@ export default function ReturnsPage() {
       for (const snap of snaps) {
         for (const d of snap.docs) {
           const data = { id: d.id, ...d.data() } as SalesOrder;
-          // B2C only, with line items, not soft-deleted or cancelled.
-          if (!isB2C(data) || data.deleted) continue;
+          if (data.deleted) continue;
           if (String(data.status || '').toLowerCase() === 'cancelled') continue;
           if (!Array.isArray(data.lineItems) || data.lineItems.length === 0) continue;
           results.set(d.id, data);
@@ -200,18 +216,30 @@ export default function ReturnsPage() {
     setRows(prev => prev.map(r => (r.lineIdx === lineIdx ? { ...r, returnQty: clamped } : r)));
   }
 
-  // GST-inclusive return figures (same convention as the POS sale).
   function computeTotals(order: SalesOrder, activeRows: ReturnRow[]) {
+    const b2b = !isB2C(order);
     let subtotal = 0, taxable = 0, cgst = 0;
     for (const r of activeRows) {
       if (r.returnQty <= 0) continue;
       const li = order.lineItems[r.lineIdx];
-      const amount = lineRate(li) * r.returnQty; // GST-inclusive
       const g = lineGst(li);
-      const t0 = amount / (1 + g / 100);
-      subtotal += amount;
-      taxable += t0;
-      cgst += (t0 * (g / 2)) / 100;
+      if (b2b) {
+        // B2B: rate is GST-exclusive — build taxable then add GST.
+        const rate = Number(li.rate) || Number(li.mrp) || 0;
+        const disc = Number(li.discountPct) || 0;
+        const t0 = rate * (1 - disc / 100) * r.returnQty;
+        const tax = t0 * g / 100;
+        subtotal += t0 + tax;
+        taxable += t0;
+        cgst += tax / 2;
+      } else {
+        // B2C: mrp is GST-inclusive — back-calculate taxable.
+        const amount = Number(li.mrp) * r.returnQty;
+        const t0 = amount / (1 + g / 100);
+        subtotal += amount;
+        taxable += t0;
+        cgst += (t0 * (g / 2)) / 100;
+      }
     }
     return { subtotal, taxable, cgst, sgst: cgst, totalTax: cgst * 2, returnTotal: subtotal };
   }
@@ -274,7 +302,9 @@ export default function ReturnsPage() {
           if (r.returnQty > orig - prior) {
             throw new Error(`Cannot return ${r.returnQty} of "${li.productName}". Only ${orig - prior} left to return.`);
           }
-          const amount = lineRate(li) * r.returnQty;
+          const b2b = !isB2C(order);
+          const unitTotal = lineReturnUnit(li, b2b);
+          const amount = unitTotal * r.returnQty;
           returnLines.push({
             lineIdx: r.lineIdx,
             productId: li.productId || '',
@@ -283,7 +313,9 @@ export default function ReturnsPage() {
             batchNo: li.batchNo || '',
             expDate: li.expDate || '',
             unit: li.unit || 'pcs',
-            mrp: lineRate(li),
+            mrp: b2b ? (Number(li.rate) || 0) : (Number(li.mrp) || 0),
+            rate: b2b ? (Number(li.rate) || 0) : undefined,
+            discountPct: b2b ? (Number(li.discountPct) || 0) : undefined,
             gstPct: lineGst(li),
             originalQty: orig,
             returnQty: r.returnQty,
@@ -304,7 +336,7 @@ export default function ReturnsPage() {
         // 1) Return document
         tx.set(newReturnRef, {
           returnType: 'SALES_RETURN',
-          channel: 'b2c',
+          channel: isB2C(order) ? 'b2c' : 'b2b',
           returnNumber,
           originalOrderId: order.id,
           originalOrderNumber: order.orderNumber || '',
@@ -373,12 +405,17 @@ export default function ReturnsPage() {
           updatedAt: serverTimestamp(),
         } as any);
 
-        // 5) Customer financials — reduce totalSales; reduce outstanding only for
-        //    credit/Khata sales. Paid-sale refunds are handled via refundMethod
-        //    (recorded on the return doc); no negative salesOrders are created.
+        // 5) Customer/retailer financials — reduce totalSales; reduce outstanding
+        //    only when the original bill had a remaining balance (credit/Khata).
+        //    Paid-sale refunds are tracked via refundMethod on the return doc.
         if (retailerSnap && retailerSnap.exists()) {
           const rd = retailerSnap.data() as any;
-          const wasCredit = order.paymentMethod === 'Khata';
+          // B2C: credit = Khata payment method.
+          // B2B: credit = not fully paid (amountPaid < grandTotal).
+          const orderTotal = Number(order.grandTotal ?? order.netAmount ?? 0);
+          const wasCredit = isB2C(order)
+            ? order.paymentMethod === 'Khata'
+            : Number(order.amountPaid || 0) < orderTotal;
           const updates: Record<string, any> = {
             totalSales: Math.max(0, Number(rd.totalSales || 0) - tot.returnTotal),
             updatedAt: serverTimestamp(),
@@ -525,7 +562,10 @@ export default function ReturnsPage() {
                     style={{ textAlign: 'left', padding: '0.75rem 1rem', border: '1px solid var(--surface-border)', borderRadius: '10px', background: 'var(--surface-base)', cursor: 'pointer', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '1rem' }}>
                     <div>
                       <span style={{ fontWeight: 700, color: 'var(--text-primary)' }}>{o.orderNumber}</span>
-                      <span style={{ marginLeft: '0.75rem', color: 'var(--text-secondary)', fontSize: '0.9rem' }}>{o.retailerName || 'Walk-in'}</span>
+                      <span style={{ marginLeft: '0.5rem', fontSize: '0.68rem', padding: '1px 6px', borderRadius: '99px', fontWeight: 700, background: isB2C(o) ? 'rgba(14,165,233,0.12)' : 'rgba(139,92,246,0.12)', color: isB2C(o) ? '#0ea5e9' : '#8b5cf6' }}>
+                        {isB2C(o) ? 'POS' : 'B2B'}
+                      </span>
+                      <span style={{ marginLeft: '0.5rem', color: 'var(--text-secondary)', fontSize: '0.9rem' }}>{o.retailerName || 'Walk-in'}</span>
                       {o.phoneNumber && <span style={{ marginLeft: '0.5rem', color: 'var(--text-tertiary)', fontSize: '0.8rem' }}>{o.phoneNumber}</span>}
                       {o.hasReturns && <span style={{ marginLeft: '0.5rem', fontSize: '0.7rem', color: '#f59e0b', fontWeight: 700 }}>• {t('returns.has_returns')}</span>}
                     </div>
@@ -546,7 +586,15 @@ export default function ReturnsPage() {
                 <div>
                   <h2 style={{ margin: 0, fontSize: '1.15rem' }}>{t('returns.returning_against')} {selectedOrder.orderNumber}</h2>
                   <p style={{ color: 'var(--text-secondary)', fontSize: '0.9rem', margin: '0.25rem 0 0' }}>
-                    {selectedOrder.retailerName || 'Walk-in'} · {selectedOrder.paymentMethod === 'Khata' ? t('returns.credit_sale') : t('returns.paid_sale')}
+                    {selectedOrder.retailerName || 'Walk-in'}
+                    <span style={{ marginLeft: '0.5rem', fontSize: '0.7rem', padding: '1px 7px', borderRadius: '99px', fontWeight: 700, background: isB2C(selectedOrder) ? 'rgba(14,165,233,0.12)' : 'rgba(139,92,246,0.12)', color: isB2C(selectedOrder) ? '#0ea5e9' : '#8b5cf6' }}>
+                      {isB2C(selectedOrder) ? 'POS' : 'B2B'}
+                    </span>
+                    {' · '}
+                    {isB2C(selectedOrder)
+                      ? (selectedOrder.paymentMethod === 'Khata' ? t('returns.credit_sale') : t('returns.paid_sale'))
+                      : (Number(selectedOrder.amountPaid || 0) < Number(selectedOrder.grandTotal ?? selectedOrder.netAmount ?? 0) ? t('returns.credit_sale') : t('returns.paid_sale'))
+                    }
                   </p>
                 </div>
                 <button onClick={() => setSelectedOrder(null)} style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--text-tertiary)' }}><X size={20} /></button>
@@ -573,10 +621,13 @@ export default function ReturnsPage() {
                   </thead>
                   <tbody>
                     {selectedOrder.lineItems.map((li, idx) => {
+                      const b2b = !isB2C(selectedOrder);
                       const returnable = returnableQty(selectedOrder, idx);
                       const row = rows.find(r => r.lineIdx === idx);
                       const rq = row?.returnQty || 0;
-                      const amount = lineRate(li) * rq;
+                      const unitTotal = lineReturnUnit(li, b2b);
+                      const amount = unitTotal * rq;
+                      const displayRate = b2b ? (Number(li.rate) || 0) : (Number(li.mrp) || 0);
                       return (
                         <tr key={idx} style={{ borderBottom: '1px solid var(--surface-border)', opacity: returnable === 0 ? 0.5 : 1 }}>
                           <td style={{ padding: '0.5rem', color: 'var(--text-tertiary)' }}>{idx + 1}</td>
@@ -598,7 +649,7 @@ export default function ReturnsPage() {
                               style={{ width: '68px', textAlign: 'center', border: '1px solid var(--surface-border)', borderRadius: '6px', padding: '0.3rem', background: 'var(--surface-raised)', color: 'var(--text-primary)' }}
                             />
                           </td>
-                          <td style={{ padding: '0.5rem', textAlign: 'right' }}>{fmtINR(lineRate(li))}</td>
+                          <td style={{ padding: '0.5rem', textAlign: 'right' }}>{fmtINR(displayRate)}</td>
                           <td style={{ padding: '0.5rem', textAlign: 'center' }}>{lineGst(li)}%</td>
                           <td style={{ padding: '0.5rem', textAlign: 'right', fontWeight: 700 }}>{amount ? fmtINR(amount) : '—'}</td>
                         </tr>

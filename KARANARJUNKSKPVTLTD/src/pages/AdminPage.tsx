@@ -384,7 +384,10 @@ export default function AdminPage() {
             // target's tenant and applies the password via the Admin SDK — the
             // password never touches Firestore and is not logged.
             const idToken = await currentUser.getIdToken();
-            const res = await fetch(functionUrl('resetTenantUserPassword'), {
+            const endpoint = import.meta.env.VITE_USE_EMULATOR === 'true'
+                ? functionUrl('resetTenantUserPassword')
+                : '/api/users/reset-password';
+            const res = await fetch(endpoint, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${idToken}` },
                 body: JSON.stringify({ targetUid: editUserForm.id, newPassword: resetPassword }),
@@ -587,9 +590,6 @@ export default function AdminPage() {
                                     <option value="analyst">{t('admin.role_analyst')}</option>
                                     <option value="admin">{t('admin.role_admin')}</option>
                                     <option value="sales">Sales</option>
-                                    <option value="retailer">Retailer</option>
-                                    <option value="manufacturer">Manufacturer</option>
-                                    <option value="customer">Customer</option>
                                     {customRoles.length > 0 && (
                                         <optgroup label="Custom Roles">
                                             {customRoles.map(r => <option key={r.id} value={r.id}>{r.label}</option>)}
@@ -907,7 +907,7 @@ export default function AdminPage() {
                                 </tr>
                             </thead>
                             <tbody>
-                                {users.filter(u => {
+                                {users.filter(u => !['retailer', 'manufacturer', 'customer'].includes(u.role)).filter(u => {
                                     const q = staffSearch.toLowerCase();
                                     return !q || u.name?.toLowerCase().includes(q) || u.email?.toLowerCase().includes(q);
                                 }).map((user) => (
@@ -998,7 +998,7 @@ export default function AdminPage() {
                                         </td>
                                     </tr>
                                 ))}
-                                {users.filter(u => { const q = staffSearch.toLowerCase(); return !q || u.name?.toLowerCase().includes(q) || u.email?.toLowerCase().includes(q); }).length === 0 && (
+                                {users.filter(u => !['retailer', 'manufacturer', 'customer'].includes(u.role)).filter(u => { const q = staffSearch.toLowerCase(); return !q || u.name?.toLowerCase().includes(q) || u.email?.toLowerCase().includes(q); }).length === 0 && (
                                     <tr>
                                         <td colSpan={5} style={{ padding: '2rem', textAlign: 'center', color: 'var(--text-tertiary)', fontSize: '0.9rem' }}>
                                             No users match "{staffSearch}"

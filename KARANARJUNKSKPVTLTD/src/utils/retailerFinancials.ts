@@ -34,9 +34,11 @@ const round2 = (n: number) => Math.round(n * 100) / 100;
 export const isLiveSalesOrder = (so: { status?: string; deleted?: boolean }): boolean =>
     !so.deleted && String(so.status ?? '').toLowerCase() !== 'cancelled';
 
-/** The order total. `amount` is deliberately not an alias here: salesOrders never use it. */
-export const salesOrderTotal = (so: RawSalesOrder): number =>
-    resolveBillAmount({ ...so, amount: 0 }) || 0;
+/** The order total net of any completed returns (returnTotal is set by the return flow). */
+export const salesOrderTotal = (so: RawSalesOrder): number => {
+    const gross = resolveBillAmount({ ...so, amount: 0 }) || 0;
+    return Math.max(0, gross - (Number(so.returnTotal) || 0));
+};
 
 export function computeRetailerFinancials<T extends RetailerSalesOrder>(
     salesOrders: T[],
