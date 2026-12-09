@@ -2,6 +2,7 @@ import * as admin from "firebase-admin";
 import { logger } from "firebase-functions/v2";
 
 type WaTemplate =
+  | "order_tracking_link"
   | "subscription_welcome"
   | "subscription_expiry"
   | "order_notification"
@@ -11,7 +12,7 @@ type WaTemplate =
   | "product_assignment_onboarded"
   | "product_assignment_pending_signup"
   | "manufacturer_network_summary"
-  | "enquiry_notification"
+  | "enquiry_hindi"
   | "order_reassign_offer"
   | "free_seats_assigned"
   | "navratri_offer_free"

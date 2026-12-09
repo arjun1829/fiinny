@@ -1,4 +1,5 @@
 import { getApp, getApps, initializeApp } from 'firebase/app';
+import { deliveryAddressWriteFields, type DeliveryAddress } from './lib/delivery-address';
 import {
   addDoc,
   arrayRemove,
@@ -152,7 +153,7 @@ export type RetailerProfile = {
 import { MarketplaceProduct } from '../types/product';
 import type { CartItem, OrderDoc, OrderItem, OrderStatus, SellerType, StatusHistoryEntry } from '../types/order';
 import { CARDS_COLLECTION, cardToProduct } from './lib/marketplace-cards';
-import { STORE_DIRECTORY, sourcesFromDirectory, type StoreSources } from './lib/store-directory';
+import { STORE_DIRECTORY, checkoutOnlineDelivery, sourcesFromDirectory, type StoreSources } from './lib/store-directory';
 import { MergedPager, type PagerStream } from './lib/merged-pager';
 
 export async function saveRetailerApplication(payload: RetailerApplication) {
@@ -409,7 +410,8 @@ export async function fetchStores(): Promise<Store[]> {
         id: doc.id,
         retailerId: data.retailerId,
         userId: data.userId,
-        name: data.shopName || data.ownerName || 'Retailer',
+        // Business-identity priority: businessName → shopName → ownerName → name.
+        name: data.businessName || data.shopName || data.ownerName || data.name || 'Retailer',
         ownerName: data.ownerName,
         // Fall back to doc.id: for phone-keyed docs the doc ID is the phone number itself
         phone: data.phone || (/^\+?\d{10,13}$/.test(doc.id) ? doc.id : undefined),
@@ -507,7 +509,7 @@ export async function fetchStores(): Promise<Store[]> {
         return {
           id: doc.id,
           userId: data.uid || undefined,
-          name: data.shopName || data.businessName || data.ownerName || data.name,
+          name: data.businessName || data.shopName || data.ownerName || data.name,
           ownerName: data.ownerName,
           phone: data.phone || (/^\+?\d{10,13}$/.test(doc.id) ? doc.id : undefined),
           logo: data.logo || undefined,
@@ -546,9 +548,20 @@ export async function fetchStores(): Promise<Store[]> {
       }
     }
 
+    // Online delivery as checkout reads it (lib/store-directory.ts): the record
+    // kept above can be an old duplicate without the flag, which made "Buy
+    // now" say no store delivers while checkout would take the order.
+    const onlineFlag = checkoutOnlineDelivery({
+      profiles: profilesSnap ?? { docs: [] },
+      retailers: retailersSnapshot,
+      manufacturers: manufacturersSnapshot,
+    });
+
     // Attach ratings computed from storeReviews, keyed by the store's phone
-    return Array.from(globalMap.values()).map((entry) => {
-      const phone = entry.phone || (/^\+?\d{10,13}$/.test(entry.id) ? entry.id : '');
+    return Array.from(globalMap.values()).map((merged) => {
+      const phone = merged.phone || (/^\+?\d{10,13}$/.test(merged.id) ? merged.id : '');
+      const online = phone ? onlineFlag(phone) : null;
+      const entry = online === null || online === merged.onlineDelivery ? merged : { ...merged, onlineDelivery: online };
       const slug = phone ? manufacturerSlugByPhone.get(phone) : undefined;
       const agg = phone ? storeRatingAgg.get(phone) : undefined;
       const withSlug = slug ? { ...entry, slug } : entry;
@@ -677,7 +690,12 @@ export async function fetchStoresForSellers(sellers: ProductSellerKey[]): Promis
         id: docId || seller.storeId || seller.storePhone || '',
         retailerId: d.retailerId,
         userId: d.uid || d.userId || undefined,
-        name: d.shopName || d.businessName || d.ownerName || d.name || seller.storeName || 'Retailer',
+        // Business-identity priority: businessName → shopName → ownerName → name.
+        // businessName and shopName are both business-identity fields (the canonical
+        // uid-keyed retailer doc stores its business name ONLY in shopName), so they
+        // rank first. `name` is last because on profiles/users docs it holds the
+        // OWNER's personal name, not the shop. ownerName is never the primary name.
+        name: d.businessName || d.shopName || d.ownerName || d.name || seller.storeName || 'Retailer',
         ownerName: d.ownerName,
         phone,
         logo: d.logo || undefined,
@@ -1418,11 +1436,35 @@ function phoneTail(v: string): string {
   return d.length >= 10 ? d.slice(-10) : "";
 }
 
+/** A delivery address in parts, as checkout collects it (orders.deliveryAddress). */
+export type { DeliveryAddress } from './lib/delivery-address';
+
+/**
+ * Saves the customer's delivery address to their profile (users/{phone},
+ * resolved through uidIndex like getUserProfile; email-only admin accounts
+ * use users/{uid}). One shape for profile and checkout, web and app
+ * (lib/delivery-address.ts). Returns false when there is no profile to save to.
+ */
+export async function saveDeliveryAddress(uid: string, address: Partial<DeliveryAddress>, role: unknown): Promise<boolean> {
+  const idx = await getDoc(doc(db, 'uidIndex', uid));
+  const phone = idx.exists() ? String(idx.data().phone ?? '') : '';
+  const ref = doc(db, 'users', phone || uid);
+  const snap = await getDoc(ref);
+  if (!snap.exists()) return false;
+  await updateDoc(ref, {
+    ...deliveryAddressWriteFields(address, role ?? snap.data().role),
+    updatedAt: serverTimestamp(),
+  });
+  return true;
+}
+
 export async function createOrdersFromCart(params: {
   customerId: string;
   customerName: string;
   customerPhone: string;
   customerAddress: string;
+  /** The same address in parts (house / area / landmark / city / state / pincode). */
+  deliveryAddress?: DeliveryAddress;
   /** Finalized delivery-address state — decides in/out-of-state delivery slabs. */
   customerDeliveryState?: string;
   /**
@@ -1443,7 +1485,7 @@ export async function createOrdersFromCart(params: {
     paidAt: string;
   };
 }): Promise<string[]> {
-  const { customerId, customerName, customerPhone, customerAddress, customerDeliveryState, serverBreakdown, items, payment } = params;
+  const { customerId, customerName, customerPhone, customerAddress, deliveryAddress, customerDeliveryState, serverBreakdown, items, payment } = params;
   if (!items.length) return [];
 
   const groups = new Map<string, CartItem[]>();
@@ -1622,6 +1664,7 @@ export async function createOrdersFromCart(params: {
       customerName: customerName.trim(),
       customerPhone: customerPhone.trim(),
       customerAddress: customerAddress.trim(),
+      ...(deliveryAddress?.pincode ? { deliveryAddress } : {}),
       ...(customerDeliveryState ? { customerDeliveryState } : {}),
       sellerId,
       sellerType,
@@ -1868,6 +1911,22 @@ export async function updateOrderStatus(orderId: string, status: OrderStatus): P
   });
 }
 
+/**
+ * Asks the shipping functions to act on a courier order: request the pickup, or
+ * (test bookings only, checked on the server) pretend to be the courier. This
+ * field is the only shipping data a seller can write.
+ */
+export async function requestShipmentAction(
+  orderId: string,
+  action: "pickup" | "simulate",
+  event?: string,
+): Promise<void> {
+  await updateDoc(doc(db, "orders", orderId), {
+    shipmentRequest: { id: crypto.randomUUID(), action, ...(event ? { event } : {}), at: new Date().toISOString() },
+    updatedAt: serverTimestamp(),
+  });
+}
+
 export async function updateOrderPayment(orderId: string, paymentInfo: {
   razorpayOrderId: string;
   razorpayPaymentId: string;
@@ -1970,7 +2029,7 @@ export async function fetchManufacturerContacts(manufacturerId: string): Promise
   }
 }
 
-import { Hub, INITIAL_HUBS } from './initialHubs';
+import { Hub } from './initialHubs';
 
 export type { Hub };
 
@@ -2161,28 +2220,16 @@ export function trackDirectionRequest(productId: string) {
 
 export async function fetchHubs(): Promise<Hub[]> {
   try {
+    // READ ONLY. This used to "seed" the collection with INITIAL_HUBS whenever
+    // the read came back empty — from any signed-in admin's browser, on any
+    // page that lists hubs. An empty read is not proof the collection is
+    // empty (an offline/cache-only read returns empty too), and setDoc
+    // replaces the whole document. On 7 Nov 2026 12:14 UTC it rewrote all 10
+    // hubs over the admin-uploaded images and content with the 2026 defaults,
+    // whose Unsplash links have since died — the broken "Shop by Crop" icons.
+    // Callers already fall back to built-in display data on an empty result;
+    // writing defaults is an explicit admin action (Admin > Hubs > import).
     const snapshot = await getDocs(collection(db, 'hubs'));
-    if (snapshot.empty) {
-      console.log('Firebase: Hubs collection is empty. Seeding initial hubs...');
-      try {
-        for (const hub of INITIAL_HUBS) {
-          const { id, ...hubData } = hub;
-          await setDoc(doc(db, 'hubs', id), {
-            ...hubData,
-            createdAt: serverTimestamp(),
-            source: 'initial_sync'
-          });
-        }
-        const newSnapshot = await getDocs(collection(db, 'hubs'));
-        return newSnapshot.docs.map(doc => ({
-          id: doc.id,
-          ...doc.data()
-        } as Hub));
-      } catch (seedError) {
-        console.warn('Firebase: Seeding initial hubs failed (likely permission denied). Falling back to local INITIAL_HUBS:', seedError);
-        return INITIAL_HUBS;
-      }
-    }
     return snapshot.docs.map(doc => ({
       id: doc.id,
       ...doc.data()
@@ -2739,10 +2786,11 @@ export async function adminDeleteProduct(productId: string): Promise<void> {
  * fields + updatedAt. It NEVER changes name, image, variants, price, stock,
  * availability, source or ownership, so no seller-specific listing data can be
  * overwritten, and no doc is deleted or renamed. The marketplace card pipeline
- * does not read canonicalId yet (see types/product.ts), so this changes no
- * storefront behaviour — grouping stays name-based until the separately
- * approved catalogId migration. Linking never happens automatically; it is only
- * ever called from an explicit admin confirmation in /admin/product-identity.
+ * now GROUPS by canonicalId (functions/src/marketplace: groupKeyOf), so the
+ * linked docs — and their seller copies, re-pointed here too — merge into one
+ * storefront card with unioned package-size variants and every seller as a
+ * retailer. Linking never happens automatically; it is only ever called from an
+ * explicit admin confirmation in /admin/product-identity.
  *
  * Idempotent: re-linking the same set to the same canonicalId is a no-op-ish
  * re-stamp. When the selection spans docs that already carry DIFFERENT
@@ -2761,21 +2809,67 @@ export async function adminLinkProductsToCanonical(
   if (!ids.includes(canonicalId)) {
     throw new Error('The authoritative product must be one of the selected products.');
   }
-  const batch = writeBatch(db);
-  for (const id of ids) {
-    batch.set(
-      doc(db, 'products', id),
-      {
-        canonicalId,
-        canonicalLinkedAt: serverTimestamp(),
-        canonicalLinkedBy: adminUid || 'admin',
-        updatedAt: serverTimestamp(),
-      },
-      { merge: true },
-    );
+  // Seller copies of a linked doc (admin_assigned / manufacturer_assigned /
+  // retailer_inventory_copy, tied back by originalProductId / manufacturerProductId)
+  // must share the group's canonicalId too — the marketplace merge now groups by
+  // canonicalId, so a copy left on its name key would split those retailers into a
+  // separate card and vanish from the merged product. New copies inherit it
+  // automatically (they are spread from the source doc at assignment time).
+  const copyIds = await findCopyProductIds(ids);
+  // Copies first, the selected docs last: see commitProductWritesInChunks.
+  const targetIds = Array.from(new Set([...copyIds.filter((id) => !ids.includes(id)), ...ids]));
+
+  await commitProductWritesInChunks(targetIds, {
+    canonicalId,
+    canonicalLinkedAt: serverTimestamp(),
+    canonicalLinkedBy: adminUid || 'admin',
+    updatedAt: serverTimestamp(),
+  });
+  return targetIds.length;
+}
+
+/**
+ * A write batch holds at most 500 writes, and a product with hundreds of
+ * seller copies (FASTER had 562) needs more than that. Commits in chunks of
+ * 450, in the order given. Callers put the selected docs LAST, so if a chunk
+ * fails the group's listable docs have not moved yet, and running the same
+ * link or unlink again finishes the job (each write is idempotent).
+ */
+const PRODUCT_WRITE_CHUNK = 450;
+async function commitProductWritesInChunks(
+  ids: string[],
+  data: Record<string, unknown>,
+): Promise<void> {
+  for (let i = 0; i < ids.length; i += PRODUCT_WRITE_CHUNK) {
+    const batch = writeBatch(db);
+    for (const id of ids.slice(i, i + PRODUCT_WRITE_CHUNK)) {
+      batch.set(doc(db, 'products', id), data, { merge: true });
+    }
+    await batch.commit();
   }
-  await batch.commit();
-  return ids.length;
+}
+
+/**
+ * Finds every seller-copy product doc rooted at any of `rootIds`, matched by the
+ * two back-reference fields copies carry (originalProductId for admin/retailer
+ * copies, manufacturerProductId for manufacturer-assigned ones). Chunked to
+ * respect Firestore's `in`-operator limit. Read-only.
+ */
+async function findCopyProductIds(rootIds: string[]): Promise<string[]> {
+  const roots = Array.from(new Set(rootIds.filter(Boolean)));
+  if (roots.length === 0) return [];
+  const found = new Set<string>();
+  const runField = async (field: 'originalProductId' | 'manufacturerProductId') => {
+    for (let i = 0; i < roots.length; i += 10) {
+      const chunk = roots.slice(i, i + 10);
+      const snap = await getDocs(query(collection(db, 'products'), where(field, 'in', chunk)));
+      for (const d of snap.docs) found.add(d.id);
+    }
+  };
+  await Promise.all([runField('originalProductId'), runField('manufacturerProductId')]);
+  // Never re-stamp a root as its own copy.
+  for (const r of roots) found.delete(r);
+  return Array.from(found);
 }
 
 /**
@@ -2786,16 +2880,17 @@ export async function adminLinkProductsToCanonical(
  */
 export async function adminUnlinkProductFromCanonical(productId: string): Promise<void> {
   if (!productId) throw new Error('A product id is required.');
-  await setDoc(
-    doc(db, 'products', productId),
-    {
-      canonicalId: deleteField(),
-      canonicalLinkedAt: deleteField(),
-      canonicalLinkedBy: deleteField(),
-      updatedAt: serverTimestamp(),
-    },
-    { merge: true },
-  );
+  // Clear the doc and every seller copy rooted at it, mirroring the propagation
+  // in adminLinkProductsToCanonical so the copies fall back to their name group
+  // instead of being stranded on a canonicalId whose root no longer carries it.
+  const copyIds = await findCopyProductIds([productId]);
+  const targetIds = Array.from(new Set([...copyIds.filter((id) => id !== productId), productId]));
+  await commitProductWritesInChunks(targetIds, {
+    canonicalId: deleteField(),
+    canonicalLinkedAt: deleteField(),
+    canonicalLinkedBy: deleteField(),
+    updatedAt: serverTimestamp(),
+  });
 }
 
 /**
@@ -4197,6 +4292,42 @@ export async function logFailedPayment(
 
 // ─── Admin profile save (phone-keyed — works before first OTP login) ──────────
 
+/** The checkout-written customer delivery-address fields on users/{phone}. */
+export type CustomerDeliveryAddress = { area: string; city: string; district: string; state: string; pincode: string };
+
+/**
+ * Map a customer delivery address onto the exact users/{phone} field keys the
+ * checkout flow persists (app/page.tsx) and the order's `customerAddress` string
+ * is composed from. Single source of truth, reused by adminSaveProfile and
+ * adminSaveCustomerAddress so the two can never drift.
+ */
+export function customerAddressFields(addr: CustomerDeliveryAddress): Record<string, unknown> {
+  return {
+    addressArea:     addr.area.trim()     || null,
+    addressCity:     addr.city.trim()     || null,
+    addressDistrict: addr.district.trim() || null,
+    addressState:    addr.state.trim()    || null,
+    addressPincode:  addr.pincode.trim()  || null,
+  };
+}
+
+/**
+ * Update ONLY a customer's delivery address on users/{phone} — a focused,
+ * side-effect-free write that leaves name/email/role/etc untouched (merge). Used
+ * by the manual-order wizard's final-review address edit. Reuses the same field
+ * schema as adminSaveProfile via customerAddressFields().
+ */
+export async function adminSaveCustomerAddress(
+  phone: string,
+  addr: CustomerDeliveryAddress,
+): Promise<void> {
+  await setDoc(
+    doc(db, "users", phone),
+    { ...customerAddressFields(addr), updatedAt: serverTimestamp() },
+    { merge: true },
+  );
+}
+
 export interface AdminSaveProfileInput {
   businessName: string;
   ownerName: string;
@@ -4261,12 +4392,7 @@ export async function adminSaveProfile(
   } else if (data.customerAddress) {
     // Customers store their delivery address in these checkout-written fields, not
     // the seller-style address/city/state/pincode keys above.
-    const ca = data.customerAddress;
-    userFields.addressArea     = ca.area.trim()     || null;
-    userFields.addressCity     = ca.city.trim()     || null;
-    userFields.addressDistrict = ca.district.trim() || null;
-    userFields.addressState    = ca.state.trim()    || null;
-    userFields.addressPincode  = ca.pincode.trim()  || null;
+    Object.assign(userFields, customerAddressFields(data.customerAddress));
   }
   await setDoc(doc(db, "users", phone), userFields, { merge: true });
 
@@ -4723,6 +4849,8 @@ export interface WaResolvedUser {
   businessName: string;
   // "consumer" (mobile app) is normalised to "customer" before this reaches the UI
   role: "retailer" | "manufacturer" | "salesExecutive" | "admin" | "customer" | "farmer" | "unknown";
+  /** Firebase Auth UID — present when the users doc has a uid field. Used for customer-history links. */
+  uid?: string;
 }
 
 export interface WaConvMeta {
@@ -4805,6 +4933,7 @@ export async function resolveWaUserByPhone(phone: string): Promise<WaResolvedUse
         name: d.name || d.ownerName || d.fullName || "",
         businessName: d.shopName || d.businessName || "",
         role: normalizeWaRole(rawRole),
+        uid: d.uid || undefined,
       };
       return result;
     }
@@ -4818,6 +4947,7 @@ export async function resolveWaUserByPhone(phone: string): Promise<WaResolvedUse
         name: d.name || d.ownerName || "",
         businessName: d.shopName || d.businessName || "",
         role: "retailer",
+        uid: d.uid || undefined,
       };
       return result;
     }
@@ -4831,12 +4961,122 @@ export async function resolveWaUserByPhone(phone: string): Promise<WaResolvedUse
         name: d.name || d.ownerName || "",
         businessName: d.businessName || d.shopName || "",
         role: "manufacturer",
+        uid: d.uid || undefined,
       };
       return result;
     }
   }
 
   return null;
+}
+
+// ── WhatsApp Sent-Notification History (lazy-loaded per chat) ─────────────────
+//
+// The admin Support Inbox lazily pulls a customer's previously SENT WhatsApp
+// notifications (templates + generic texts) from the waNotifications queue when
+// a chat is opened, so an admin can see the context of a reply to an old
+// template. These are read-only here — nothing is copied into waConversations
+// or waIncomingMessages. waNotifications is the source of truth for outgoing
+// notification history.
+
+/** A single outgoing WhatsApp notification as shown in the inbox timeline. */
+export interface WaSentNotification {
+  id: string;
+  phone: string;
+  /** Human-readable body kept for audit at queue time (may be Marathi/Hindi). */
+  message: string | null;
+  /** "generic" for ad-hoc texts, otherwise the Meta template name. */
+  template: string;
+  /** Resolved variable values passed to the template ({{1}} etc.). */
+  payload: Record<string, any> | null;
+  /** Lifecycle status — only "sent" | "delivered" | "read" ever reach the UI. */
+  status: string;
+  /** Meta message id — used to dedupe against outgoing subcollection messages. */
+  metaMessageId: string | null;
+  /** sentAt when present, else createdAt — the timeline ordering key. */
+  timestamp: any;
+  type?: string;
+}
+
+export interface WaSentNotificationsPage {
+  items: WaSentNotification[];
+  /** Firestore cursor for the next (older) page; null when none fetched. */
+  cursor: QueryDocumentSnapshot | null;
+  /** True when more notifications likely exist beyond this page. */
+  hasMore: boolean;
+}
+
+// Only notifications that actually reached WhatsApp are shown. pending/sending
+// haven't been sent yet; failed/cancelled were never delivered.
+const WA_SENT_STATUSES = new Set(["sent", "delivered", "read"]);
+
+/** Candidate phone formats a notification may have been stored under. */
+function waPhoneCandidates(phone: string): string[] {
+  const digits = phone.replace(/\D/g, "");
+  const tenDigit = digits.startsWith("91") && digits.length === 12 ? digits.slice(2) : digits;
+  return Array.from(new Set([
+    phone,              // as given (Meta webhook format, e.g. "919876543210")
+    digits,             // digits only
+    `+${digits}`,       // "+919876543210" (toE164 output)
+    `91${tenDigit}`,    // "91" + 10-digit
+    `+91${tenDigit}`,   // "+91" + 10-digit
+    tenDigit,           // bare 10-digit
+  ].filter(Boolean)));
+}
+
+/**
+ * Fetches one page of SENT notifications for a recipient, newest first.
+ *
+ * Status is filtered client-side (to avoid a second disjunctive Firestore
+ * filter), so full batches are consumed each round to keep the cursor aligned
+ * for pagination — we fetch successive windows until `pageSize` valid docs are
+ * collected or the collection is exhausted. Pass the previous page's `cursor`
+ * to load older notifications. Requires the composite index
+ * waNotifications (phone ASC, createdAt DESC).
+ */
+export async function fetchSentWaNotifications(
+  phone: string,
+  cursor: QueryDocumentSnapshot | null,
+  pageSize = 3,
+): Promise<WaSentNotificationsPage> {
+  const candidates = waPhoneCandidates(phone);
+  if (candidates.length === 0) return { items: [], cursor: null, hasMore: false };
+
+  const base = collection(db, "waNotifications");
+  const collected: WaSentNotification[] = [];
+  let lastDoc: QueryDocumentSnapshot | null = cursor;
+  let exhausted = false;
+  // Guard against pathological all-failed runs — at most a few windows.
+  for (let round = 0; round < 5 && collected.length < pageSize && !exhausted; round++) {
+    const constraints: any[] = [
+      where("phone", "in", candidates),
+      orderBy("createdAt", "desc"),
+    ];
+    if (lastDoc) constraints.push(startAfter(lastDoc));
+    constraints.push(limit(pageSize));
+
+    const snap = await getDocs(query(base, ...constraints));
+    if (snap.size < pageSize) exhausted = true;
+    for (const d of snap.docs) {
+      lastDoc = d as QueryDocumentSnapshot;
+      const data = d.data() as any;
+      if (!WA_SENT_STATUSES.has(String(data.status))) continue;
+      collected.push({
+        id: d.id,
+        phone: String(data.phone ?? ""),
+        message: data.message ?? null,
+        template: String(data.template ?? "generic"),
+        payload: data.payload ?? null,
+        status: String(data.status),
+        metaMessageId: data.metaMessageId ?? null,
+        timestamp: data.sentAt ?? data.createdAt ?? null,
+        type: data.type,
+      });
+    }
+    if (snap.empty) exhausted = true;
+  }
+
+  return { items: collected, cursor: lastDoc, hasMore: !exhausted };
 }
 
 export async function fetchReels(limitCount = 10): Promise<any[]> {

@@ -33,22 +33,9 @@ import DispatchBoardPage from './DispatchBoardPage';
 // its own PurchaseOrderModal component and is unaffected by this change.
 // import PurchaseOrdersPage from './PurchaseOrdersPage';
 import B2BInvoiceWorklistPage from './B2BInvoiceWorklistPage';
+import { isLiveSalesOrder } from '../utils/retailerFinancials';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
-
-/**
- * A salesOrder that should still count toward a retailer's figures.
- *
- * Bills can be soft-deleted (`deleted: true`) or cancelled (`status:
- * 'cancelled'`) from Digital Khata. Both of those pages already exclude them —
- * DigitalKhataPage when it builds its entry list, and POSPage in
- * fetchLiveOutstanding — but this page did not, so a cancelled bill kept
- * inflating Total Sales, Total Invoice Value and outstanding here while
- * disappearing everywhere else. POS's own comment promises the invoice figure
- * cannot diverge from the Khata worklist balance; this keeps that true.
- */
-const isLiveSalesOrder = (so: { status?: string; deleted?: boolean }): boolean =>
-    !so.deleted && String(so.status ?? '').toLowerCase() !== 'cancelled';
 
 interface Retailer {
     id: string;

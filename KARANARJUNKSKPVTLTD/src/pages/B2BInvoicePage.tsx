@@ -12,6 +12,10 @@ import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
 import { getTenantCollection, getTenantDoc } from '../utils/tenantPath';
 import { fetchInvoiceBranding } from '../services/invoiceTemplateService';
+import { fetchInvoiceDesign } from '../services/invoiceDesignService';
+import type { InvoiceDesignId, InvoiceDesign, InvoiceColumn, ResolvedInvoiceDesign } from '../types/invoiceDesign';
+import { getDefaultInvoiceDesign, withDesignDefaults } from '../config/invoiceFieldRegistry';
+import { printB2BInvoice } from '../utils/printB2BInvoice';
 import { getAllConfiguredLicenses } from '../utils/invoiceCategories';
 import { validateGSTIN } from '../utils/gstinValidator';
 import { INVOICE_CONTACT_LABEL } from '../utils/constants';
@@ -28,10 +32,14 @@ interface Product {
     sellingPrice: number;
     gstPct?: number;
     baseUnit?: string;
+    unitSize?: number;       // Numeric package size (e.g. 5 for a "5 Kg" bag)
+    packing?: string;        // Free-text packing description from Product Master (overrides computed)
     mfgCompany?: string;
     batchNumber?: string;
     expiryDate?: string;
     barcode?: string;
+    productNumber?: string;  // SKU (Product Master field)
+    hsnCode?: string;        // HSN Code (Product Master field)
 }
 
 interface SalesUser {
@@ -44,6 +52,8 @@ interface B2BRow {
     productId: string;
     itemDescription: string;
     mfgCompany: string;
+    sku: string;       // SKU carried from Product Master (productNumber)
+    hsnCode: string;   // HSN Code carried from Product Master
     batchNo: string;
     expDate: string;
     gstPct: string;
@@ -51,6 +61,13 @@ interface B2BRow {
     quantity: string;
     rate: string;
     grossAmount: number;
+    // Optional columns a design may enable (presentation/entry only).
+    packing?: string;
+    mrp?: string;
+    boxes?: string;
+    boxQty?: string;
+    midOff?: string;
+    discountPct?: string;
 }
 
 const PAYMENT_MODES = ['Cash', '15 Days', '30 Days', '45 Days', 'Credit'];
@@ -59,11 +76,12 @@ const PAYMENT_MODES = ['Cash', '15 Days', '30 Days', '45 Days', 'Credit'];
 // shapes across imports and manual entry.
 const phoneKey = (v: unknown): string => String(v ?? '').replace(/\D/g, '');
 
-const DEFAULT_BANK_DETAILS = '';
 const EMPTY_ROW = (): B2BRow => ({
     productId: '',
     itemDescription: '',
     mfgCompany: '',
+    sku: '',
+    hsnCode: '',
     batchNo: '',
     expDate: '',
     gstPct: '5',
@@ -71,6 +89,12 @@ const EMPTY_ROW = (): B2BRow => ({
     quantity: '',
     rate: '',
     grossAmount: 0,
+    packing: '',
+    mrp: '',
+    boxes: '',
+    boxQty: '',
+    midOff: '',
+    discountPct: '0',
 });
 
 // MM/YY typed string → YYYY-MM stored string (mirrors POSPage.fromMonthYear)
@@ -165,13 +189,13 @@ export default function B2BInvoicePage() {
     );
 
     const [previousBalance, setPreviousBalance] = useState('');
-    const [discount, setDiscount] = useState('0');
     // Print paper size. A5 landscape is the default finalized design; A4 prints
     // the same card scaled to portrait. Screen editing is unaffected by this.
-    const [billFormat, setBillFormat] = useState<'A5' | 'A4'>('A5');
-    // Free-text remarks shown in the invoice's Remark row (UI only, matches the
-    // old layout; not persisted so save/backend logic is untouched).
-    const [remarks, setRemarks] = useState('');
+    const [billFormat, setBillFormat] = useState<'A5' | 'A4'>('A4');
+    // The published invoice design for the selected paper. It drives the editable
+    // card's dynamic columns and (for a custom design) the Save & Print output, so
+    // the single on-screen card is also what prints.
+    const [previewDesign, setPreviewDesign] = useState<InvoiceDesign | null>(null);
 
     // ─── Load branding, products, next invoice number ───
     useEffect(() => {
@@ -272,8 +296,7 @@ export default function B2BInvoicePage() {
                 transporterName: d.transporterName || prev.transporterName,
                 transporterContact: d.transporterContact || prev.transporterContact,
             }));
-            // Restore discount / previous balance
-            if (d.discountAmount !== undefined) setDiscount(String(d.discountAmount));
+            // Restore previous balance
             if (d.previousBalance !== undefined) setPreviousBalance(String(d.previousBalance));
             // Restore line items — pad to at least 10 rows
             if (d.lineItems && d.lineItems.length > 0) {
@@ -281,6 +304,8 @@ export default function B2BInvoicePage() {
                     productId: li.productId || '',
                     itemDescription: li.itemDescription || '',
                     mfgCompany: li.mfgCompany || '',
+                    sku: li.sku || '',
+                    hsnCode: li.hsnCode || '',
                     batchNo: li.batchNo || '',
                     expDate: li.expDate || '',
                     gstPct: String(li.gstPct ?? '5'),
@@ -288,6 +313,12 @@ export default function B2BInvoicePage() {
                     quantity: String(li.quantity ?? ''),
                     rate: String(li.rate ?? ''),
                     grossAmount: li.grossAmount || 0,
+                    packing: li.packing ? String(li.packing) : '',
+                    mrp: li.mrp ? String(li.mrp) : '',
+                    boxes: li.boxes ? String(li.boxes) : '',
+                    boxQty: li.boxQty ? String(li.boxQty) : '',
+                    midOff: li.midOff ? String(li.midOff) : '',
+                    discountPct: li.discountPct != null ? String(li.discountPct) : '0',
                 }));
                 // Pad with empty rows to fill grid
                 while (restored.length < 5) restored.push(EMPTY_ROW());
@@ -391,9 +422,25 @@ export default function B2BInvoicePage() {
                 newRows[idx].productId = p.id;
                 newRows[idx].itemDescription = p.name;
                 newRows[idx].mfgCompany = p.mfgCompany || '';
+                // SKU / HSN Code are product identity — carried from Product Master
+                // on selection (like mfgCompany). Never derived from one another.
+                newRows[idx].sku = p.productNumber || '';
+                newRows[idx].hsnCode = p.hsnCode || '';
                 newRows[idx].rate = (p.retailerPrice || p.maxRetailPrice || 0).toString();
                 newRows[idx].gstPct = (p.gstPct || 5).toString();
                 newRows[idx].per = p.baseUnit || 'Nos';
+                // Optional design columns — filled from Product Master when present.
+                if (p.maxRetailPrice) newRows[idx].mrp = String(p.maxRetailPrice);
+                // Packing display priority:
+                // 1. unitSize + baseUnit when both are present (e.g. "5 Kg", "1 Ltr")
+                // 2. Product Master free-text 'packing' field (legacy/custom description)
+                // 3. baseUnit alone as a last resort
+                // unitSize+baseUnit comes first because the stored 'packing' field is
+                // often just the unit name ("Kg") with no size — same as baseUnit alone.
+                const packDisplay = (p.unitSize && p.unitSize > 0 && p.baseUnit)
+                    ? `${p.unitSize} ${p.baseUnit}`
+                    : (p.packing || p.baseUnit || '');
+                if (packDisplay) newRows[idx].packing = packDisplay;
                 // Default quantity to 1 on selection (was blank/0). Stays fully
                 // editable afterwards via the Qty input.
                 if (!newRows[idx].quantity || parseFloat(newRows[idx].quantity) === 0) newRows[idx].quantity = '1';
@@ -407,27 +454,39 @@ export default function B2BInvoicePage() {
         } else if (field === 'itemDescription') {
             newRows[idx].productId = '';
             newRows[idx].mfgCompany = '';
+            // Typing a free-text item detaches it from a Product Master record,
+            // so the carried SKU / HSN no longer apply.
+            newRows[idx].sku = '';
+            newRows[idx].hsnCode = '';
             newRows[idx].itemDescription = value;
         } else {
             (newRows[idx][field] as string) = value;
         }
-        // Recalculate gross = rate × quantity
+        // Recalculate gross = rate × quantity × (1 − discountPct/100)
         const rate = parseFloat(newRows[idx].rate) || 0;
         const qty = parseFloat(newRows[idx].quantity) || 0;
-        newRows[idx].grossAmount = rate * qty;
+        const discPct = Math.max(0, Math.min(100, parseFloat(newRows[idx].discountPct ?? '0') || 0));
+        newRows[idx].grossAmount = Math.max(0, rate * qty * (1 - discPct / 100));
         setRows(newRows);
     };
 
     const addRow = () => setRows(r => [...r, EMPTY_ROW()]);
     const removeRow = (idx: number) => setRows(r => r.filter((_, i) => i !== idx));
 
+    // Load the published design for the selected paper. It drives BOTH the
+    // editable items table (dynamic columns) and the WYSIWYG preview, and is the
+    // same design Save & Print stamps/uses — so entry, preview and print agree.
+    useEffect(() => {
+        if (!tenantId) return;
+        const designId: InvoiceDesignId = billFormat === 'A4' ? 'b2b_a4' : 'b2b_a5';
+        let alive = true;
+        fetchInvoiceDesign(tenantId, designId).then(d => { if (alive) setPreviewDesign(d); });
+        return () => { alive = false; };
+    }, [billFormat, tenantId]);
+
     // ─── Totals ───
     const activeRows = rows.filter(r => r.itemDescription || r.rate);
     const totalGross = rows.reduce((s, r) => s + (r.grossAmount || 0), 0);
-    const taxableValue = totalGross; // Pre-GST taxable (gross already includes GST in this template style)
-    // Compute weighted average GST
-    const cgstPct = 2.5; // Typically 2.5% CGST + 2.5% SGST = 5% total for agri inputs
-    const sgstPct = 2.5;
     // Compute GST from gross (reverse calculation: taxable = gross / (1 + gst/100))
     const computedTaxable = rows.reduce((s, r) => {
         const gstPct = parseFloat(r.gstPct) || 0;
@@ -442,10 +501,21 @@ export default function B2BInvoicePage() {
     }, 0);
     const totalSgst = totalCgst;
     const totalTax = totalCgst + totalSgst;
-    const discountAmt = Math.max(0, parseFloat(discount) || 0);
-    const roundOff = Math.round(computedTaxable + totalTax - discountAmt) - (computedTaxable + totalTax - discountAmt);
-    // Discount can never drive the payable below zero.
-    const netAmount = Math.max(0, Math.round(computedTaxable + totalTax - discountAmt));
+    // Per-row percentage discounts are already applied to grossAmount;
+    // totalProductDiscount is the sum for display in the financial summary.
+    const originalGross = rows.reduce((s, r) => {
+        const rate = parseFloat(r.rate) || 0;
+        const qty = parseFloat(r.quantity) || 0;
+        return s + rate * qty;
+    }, 0);
+    const totalProductDiscount = rows.reduce((s, r) => {
+        const rate = parseFloat(r.rate) || 0;
+        const qty = parseFloat(r.quantity) || 0;
+        const discPct = Math.max(0, Math.min(100, parseFloat(r.discountPct ?? '0') || 0));
+        return s + rate * qty * discPct / 100;
+    }, 0);
+    const roundOff = Math.round(computedTaxable + totalTax) - (computedTaxable + totalTax);
+    const netAmount = Math.max(0, Math.round(computedTaxable + totalTax));
     const prevBal = parseFloat(previousBalance) || 0;
     const netBalance = netAmount + prevBal;
 
@@ -532,7 +602,7 @@ ${styles}
     const handleSave = async (isPrint = false) => {
         if (isLocked) return;
         if (!tenantId) return;
-        if (!header.salesmanName) { alert('Please select a Salesperson before saving.'); return; }
+        // Salesperson is OPTIONAL — it may be left empty. (Transporter is optional too.)
         if (activeRows.length === 0) { alert('Please add at least one item.'); return; }
 
         // Resolve productId by exact name match when the row was typed but the
@@ -570,10 +640,21 @@ ${styles}
         try {
             // Editing keeps the original invoice number; only a brand-new invoice consumes the counter.
             const invNo = isEditing ? existingOrder.orderNumber : await generateInvoiceNumber();
+
+            // Resolve the published invoice design for the chosen paper size, so we
+            // can (a) stamp its version onto the order for immutable reprinting and
+            // (b) decide whether to print via the dynamic engine or the legacy card.
+            // fetchInvoiceDesign never throws (falls back to the Classic default,
+            // version 0), so this cannot block a save.
+            const designId: InvoiceDesignId = billFormat === 'A4' ? 'b2b_a4' : 'b2b_a5';
+            const publishedDesign = await fetchInvoiceDesign(tenantId, designId);
+            const hasCustomDesign = publishedDesign.version >= 1;
             const lineItems = activeRows.map(r => ({
                 productId: resolveProductId(r),
                 itemDescription: r.itemDescription,
                 mfgCompany: r.mfgCompany || '',
+                sku: r.sku || '',
+                hsnCode: r.hsnCode || '',
                 batchNo: r.batchNo,
                 expDate: r.expDate,
                 gstPct: parseFloat(r.gstPct) || 0,
@@ -581,6 +662,19 @@ ${styles}
                 quantity: parseFloat(r.quantity) || 0,
                 rate: parseFloat(r.rate) || 0,
                 grossAmount: r.grossAmount,
+                // Optional design-driven columns (presentation only; blank when unused).
+                packing: r.packing || '',
+                mrp: r.mrp ? parseFloat(r.mrp) || 0 : '',
+                boxes: r.boxes || '',
+                boxQty: r.boxQty || '',
+                midOff: r.midOff || '',
+                discountPct: Math.max(0, Math.min(100, parseFloat(r.discountPct ?? '0') || 0)),
+                discountLineAmt: (() => {
+                    const lineRate = parseFloat(r.rate) || 0;
+                    const lineQty = parseFloat(r.quantity) || 0;
+                    const linePct = Math.max(0, Math.min(100, parseFloat(r.discountPct ?? '0') || 0));
+                    return Math.round(lineRate * lineQty * linePct / 100 * 100) / 100;
+                })(),
             }));
             const orderPayload = {
                 orderNumber: invNo,
@@ -602,13 +696,20 @@ ${styles}
                 cgst: totalCgst,
                 sgst: totalSgst,
                 totalTax,
-                discountAmount: discountAmt,
+                // Per-row discounts are already included in grossAmount / taxableValue.
+                // discountAmount stays 0 so the financial formula netAmount = taxable + tax is unambiguous.
+                discountAmount: 0,
+                totalProductDiscount: Math.round(totalProductDiscount * 100) / 100,
                 roundOff,
                 netAmount,
                 grandTotal: netAmount,   // alias so OrderHistoryPage & PaymentReminders can read it
                 previousBalance: prevBal,
                 netBalance,
                 invoiceDate: header.invoiceDate,
+                // Frozen design reference for immutable reprinting (presentation
+                // only — never affects totals). Omitted when no custom design is
+                // published, so the invoice falls back to the Classic layout.
+                ...(hasCustomDesign ? { invoiceDesign: { id: publishedDesign.id, version: publishedDesign.version } } : {}),
                 // 'confirmed' enters the tracking pipeline (Order Placed → Dispatched → Delivered).
                 // Cash invoices are immediately settled so 'paid' is correct there.
                 // On edit we preserve the existing tracking status if it's already in the pipeline.
@@ -804,8 +905,16 @@ ${styles}
                 setIsProcessing(false);
                 // Snapshot DOM -> new window to fix iOS Safari blank print
                 // (window.print() on same page would race with resetForm() clearing state)
-                setTimeout(() => {
-                    printInvoiceDOM(invNo);
+                setTimeout(async () => {
+                    // When a custom design is published, print the just-saved order
+                    // through the SAME engine the reprint/preview use, so printed
+                    // output matches the configured layout. With no custom design,
+                    // keep the existing finalized A5/A4 card (legacy fallback).
+                    if (hasCustomDesign) {
+                        await printB2BInvoice(savedOrderId, tenantId);
+                    } else {
+                        printInvoiceDOM(invNo);
+                    }
                     // Safe to reset now — new window has a static clone
                     if (isEditing) {
                         navigate(header.retailerId ? `/worklist/${header.retailerId}` : '/worklist');
@@ -829,7 +938,6 @@ ${styles}
         setHeader({ invoiceNo: '', invoiceDate: today, termsOfDelivery: '', modeOfPayment: '15 Days', salesmanName: '', salesmanId: '', buyerName: '', buyerAddress: '', buyerGstin: '', buyerContact: '', buyerState: 'Maharashtra', retailerId: '', transporterId: '', transporterName: '', transporterContact: '' });
         setRows(Array.from({ length: 5 }, EMPTY_ROW));
         setPreviousBalance('');
-        setDiscount('0');
         setRowSearch({});
         setSalesmanSearch('');
         autoFilledBatchesRef.current.clear();
@@ -863,6 +971,127 @@ ${styles}
         return m ? `${m[2]}/${m[1].slice(2)}` : (val || '');
     };
 
+    // ─── Dynamic column config for the editable card ───
+    // Resolve the published design for the selected paper and force the
+    // design-driven path (version ≥ 1) so the editable card's columns reflect the
+    // configured Invoice Settings — the same config Save & Print uses.
+    const designId: InvoiceDesignId = billFormat === 'A4' ? 'b2b_a4' : 'b2b_a5';
+    const previewDesignResolved: InvoiceDesign = {
+        ...withDesignDefaults(previewDesign ?? getDefaultInvoiceDesign(designId)),
+        version: Math.max(1, previewDesign?.version ?? 0),
+    };
+
+    // ─── Dynamic editable items table ───
+    // The A4 entry table's columns follow the SAME design config as the preview
+    // and the printed invoice (order / label / visibility / width / alignment),
+    // so the data-entry UI is no longer hardcoded. Each column maps to its input
+    // behaviour below; unknown text columns get a generic input.
+    const cardColumns = [...previewDesignResolved.columns].filter(c => c.show).sort((a, b) => a.order - b.order);
+
+    // Section + header config so the card's header / Customer Details (party) /
+    // Invoice Details (meta) chrome follows Invoice Settings — the same degree of
+    // configurability the printed invoice has. (previewDesignResolved is already
+    // run through withDesignDefaults, so header/sections are fully populated.)
+    const rd = previewDesignResolved as ResolvedInvoiceDesign;
+    const shownSection = (key: string) => rd.sections.find(s => s.key === key)?.show ?? true;
+    const hcfg = rd.header;
+    const showHeaderSection = shownSection('header');
+    const showParty = shownSection('party');
+    const showMeta = shownSection('meta');
+    // Logo visibility/source honours the Business Logo config (reuses Business
+    // Profile logo; custom URL overrides). Aspect ratio preserved via objectFit.
+    const cardLogoUrl = rd.logo.source === 'custom' ? (rd.logo.customUrl || '') : (branding?.logoUrl || '');
+    const showCardLogo = rd.logo.show && !!cardLogoUrl;
+    // Config groups + derived totals for the engine-matched footer. Totals are
+    // read from the already-computed values above — never recomputed here.
+    const sm = rd.summary, tc = rd.terms, bk = rd.bank, ft = rd.footer, typ = rd.typography;
+    const showTaxSummary = shownSection('taxSummary') && rd.gst.showTaxSummaryTable;
+    const showTermsCol = shownSection('terms') && tc.show;
+    const showBankCol = shownSection('bank') && bk.show;
+    const showTotalsCol = shownSection('totals');
+    const showSigSection = shownSection('signature');
+    const totalQty = rows.reduce((s, r) => s + (parseFloat(r.quantity) || 0), 0);
+    const freightCharges = 0;   // optional on order; 0 when absent (not fabricated)
+    const totalFreeQty = 0;
+    const termLines = String(branding?.terms ?? '').split(/\r?\n/).map(s => s.trim()).filter(Boolean);
+    const bankLines = String(branding?.bankDetails ?? '').split(/\r?\n/).map(s => s.trim()).filter(Boolean);
+    const footerColTemplate = [showTermsCol, showBankCol, showTotalsCol].filter(Boolean).map(() => '1fr').join(' ');
+    // Tax-rate shown in the CGST/SGST summary = half the first taxed line's rate
+    // (mirrors the engine). Amounts themselves are the already-computed per-line
+    // totals — never recomputed here.
+    const firstTaxedPct = Number(rows.find(r => (parseFloat(r.gstPct) || 0) > 0)?.gstPct) || 0;
+    const halfTaxPct = firstTaxedPct / 2;
+    // Filler keeps short invoices looking like a full page (column rules run down
+    // to the footer), shrinking as rows are added.
+    const cardFillerH = Math.max(0, 360 - rows.length * 24);
+    const colWidth = (c: InvoiceColumn) => (c.widthPct ? `${c.widthPct}%` : undefined);
+    const NUMERIC_FIELDS = new Set(['gstPct', 'quantity', 'rate', 'mrp', 'boxes', 'boxQty', 'discountPct']);
+    const RO_FIELDS = new Set(['mfgCompany']); // product-derived, display-only
+
+    const renderEditCell = (c: InvoiceColumn, row: B2BRow, idx: number) => {
+        const align = c.align;
+        const key = c.fieldKey as keyof B2BRow;
+        if (c.fieldKey === 'serialNo')
+            return <td key={c.fieldKey} style={{ textAlign: 'center', verticalAlign: 'middle' }}>{idx + 1}</td>;
+        if (c.fieldKey === 'grossAmount')
+            return <td key={c.fieldKey} style={{ textAlign: align, fontWeight: row.grossAmount ? 600 : 400 }}>{row.grossAmount ? fmt(row.grossAmount) : ''}</td>;
+        if (c.fieldKey === 'discountPct')
+            return (
+                <td key={c.fieldKey} style={{ textAlign: align }}>
+                    <input type="number" min="0" max="100" step="0.1" className="b2b-input no-print"
+                        style={{ textAlign: align }}
+                        value={String(row.discountPct ?? '0')}
+                        onChange={e => handleRowChange(idx, 'discountPct', e.target.value)}
+                        onWheel={(e: React.WheelEvent<HTMLInputElement>) => e.currentTarget.blur()} />
+                    <span className="print-val">{row.discountPct && parseFloat(row.discountPct) > 0 ? `${row.discountPct}%` : ''}</span>
+                </td>
+            );
+        if (c.fieldKey === 'itemDescription') {
+            const searchText = activeRowIndex === idx ? (rowSearch[idx] ?? row.itemDescription) : row.itemDescription;
+            const filtered = products.filter(p => (p.name || '').toLowerCase().includes((rowSearch[idx] || '').toLowerCase()) || (p.barcode && p.barcode === rowSearch[idx])).slice(0, 50);
+            return (
+                <td key={c.fieldKey} style={{ position: 'relative' }}>
+                    <input className="b2b-input no-print" style={{ fontWeight: row.productId ? 600 : 400 }} placeholder="Search product…" value={searchText}
+                        onChange={e => { setRowSearch(s => ({ ...s, [idx]: e.target.value })); setActiveRowIndex(e.target.value.length > 0 ? idx : null); setHighlightedProductIdx(-1); if (!e.target.value) handleRowChange(idx, 'itemDescription', ''); }}
+                        onFocus={() => { setActiveRowIndex(idx); setHighlightedProductIdx(-1); }}
+                        onBlur={() => setTimeout(() => setActiveRowIndex(null), 200)}
+                        onKeyDown={e => {
+                            if (activeRowIndex !== idx) return;
+                            if (e.key === 'ArrowDown') { e.preventDefault(); setHighlightedProductIdx(i => Math.min(i + 1, filtered.length - 1)); }
+                            else if (e.key === 'ArrowUp') { e.preventDefault(); setHighlightedProductIdx(i => Math.max(i - 1, -1)); }
+                            else if (e.key === 'Enter') { e.preventDefault(); const pick = highlightedProductIdx >= 0 ? filtered[highlightedProductIdx] : filtered.length === 1 ? filtered[0] : null; if (pick) { handleRowChange(idx, 'productId', pick.id); setActiveRowIndex(null); } }
+                        }} />
+                    <span className="print-val">{row.itemDescription}</span>
+                    {activeRowIndex === idx && filtered.length > 0 && (
+                        <div className="b2b-dropdown no-print">
+                            {filtered.map((p, pi) => (
+                                <div key={p.id} className="b2b-dropdown-item" style={{ background: pi === highlightedProductIdx ? '#e8f5e9' : undefined }}
+                                    onMouseDown={() => { handleRowChange(idx, 'productId', p.id); setActiveRowIndex(null); }}>
+                                    {p.name} <span style={{ color: '#888' }}>· ₹{p.retailerPrice || p.maxRetailPrice || 0}</span>
+                                </div>
+                            ))}
+                        </div>
+                    )}
+                </td>
+            );
+        }
+        if (c.fieldKey === 'expDate')
+            return <td key={c.fieldKey} style={{ textAlign: align }}><input type="text" className="b2b-input no-print" style={{ textAlign: align }} placeholder="MM/YY" value={toMonthYear(row.expDate)} onChange={e => handleRowChange(idx, 'expDate', fromMonthYear(e.target.value))} /><span className="print-val">{toMonthYear(row.expDate)}</span></td>;
+        if (RO_FIELDS.has(c.fieldKey))
+            return <td key={c.fieldKey} style={{ textAlign: align }}>{String(row[key] ?? '')}</td>;
+        const isNum = NUMERIC_FIELDS.has(c.fieldKey);
+        return (
+            <td key={c.fieldKey} style={{ textAlign: align, fontWeight: c.fieldKey === 'quantity' ? 600 : undefined }}>
+                <input type={isNum ? 'number' : 'text'} {...(isNum ? { min: '0' } : {})} className="b2b-input no-print"
+                    style={{ textAlign: align, fontWeight: c.fieldKey === 'quantity' ? 600 : undefined }}
+                    value={String(row[key] ?? '')} onChange={e => handleRowChange(idx, key, e.target.value)}
+                    {...(isNum ? { onWheel: (e: React.WheelEvent<HTMLInputElement>) => e.currentTarget.blur() } : {})} />
+                <span className="print-val">{String(row[key] ?? '')}</span>
+            </td>
+        );
+    };
+
+
     return (
         <div style={{ background: 'var(--surface-base)', padding: '2rem', minHeight: '100vh' }} className="b2b-wrapper">
             {prefilledRetailerId && (
@@ -895,16 +1124,18 @@ ${styles}
 
             {/* ── Toolbar: paper-size selector + Onboard Retailer (no-print) ── */}
             <div className="no-print" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.75rem', flexWrap: 'wrap', marginBottom: '0.75rem', maxWidth: '1050px', marginLeft: 'auto', marginRight: 'auto' }}>
-                {/* Paper-size selector — accountant can print A5 or A4 */}
-                <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-                    <span style={{ fontSize: '0.82rem', fontWeight: 700, color: 'var(--text-secondary)' }}>Print size:</span>
-                    <div style={{ display: 'inline-flex', border: '1.5px solid #1565C0', borderRadius: '8px', overflow: 'hidden' }}>
-                        {(['A5', 'A4'] as const).map(f => (
-                            <button key={f} type="button" onClick={() => setBillFormat(f)}
-                                style={{ padding: '0.35rem 0.9rem', fontSize: '0.82rem', fontWeight: 700, border: 'none', cursor: 'pointer', background: billFormat === f ? '#1565C0' : 'transparent', color: billFormat === f ? '#fff' : '#1565C0', fontFamily: 'inherit' }}>
-                                {f}
-                            </button>
-                        ))}
+                <div style={{ display: 'flex', alignItems: 'center', gap: '1rem', flexWrap: 'wrap' }}>
+                    {/* Paper-size selector — accountant can print A5 or A4 */}
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                        <span style={{ fontSize: '0.82rem', fontWeight: 700, color: 'var(--text-secondary)' }}>Print size:</span>
+                        <div style={{ display: 'inline-flex', border: '1.5px solid #1565C0', borderRadius: '8px', overflow: 'hidden' }}>
+                            {(['A5', 'A4'] as const).map(f => (
+                                <button key={f} type="button" onClick={() => setBillFormat(f)}
+                                    style={{ padding: '0.35rem 0.9rem', fontSize: '0.82rem', fontWeight: 700, border: 'none', cursor: 'pointer', background: billFormat === f ? '#1565C0' : 'transparent', color: billFormat === f ? '#fff' : '#1565C0', fontFamily: 'inherit' }}>
+                                    {f}
+                                </button>
+                            ))}
+                        </div>
                     </div>
                 </div>
                 <Link
@@ -915,6 +1146,10 @@ ${styles}
                 </Link>
             </div>
 
+            {/* Single editable surface: the card below IS the invoice you edit and
+                print — there is no separate preview. Its columns follow Invoice
+                Settings, and Save & Print renders the same configured layout. */}
+            <div>
             {billFormat === 'A5' ? (
             <div style={{ width: cardWidthPx, minHeight: cardMinHeightPx, maxWidth: '100%', margin: '0 auto', background: '#fff', color: '#000', fontFamily: 'Arial, Helvetica, sans-serif', boxShadow: '0 10px 40px rgba(0,0,0,0.1)', borderRadius: '8px', border: '1.5px solid #333', overflow: 'hidden' }} className="b2b-card b2b-a5">
 
@@ -1039,7 +1274,7 @@ ${styles}
                         <span className="print-val" style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' as const }}>{header.termsOfDelivery}</span>
                     </div>
                     <div style={{ borderRight: '1px solid #ccc', padding: '2px 6px', display: 'flex', gap: '3px', alignItems: 'center', position: 'relative' }}>
-                        <strong style={{ color: header.salesmanName ? '#666' : '#c62828', whiteSpace: 'nowrap', flexShrink: 0 }}>Salesperson*:</strong>
+                        <strong style={{ color: '#666', whiteSpace: 'nowrap', flexShrink: 0 }}>Salesperson:</strong>
                         <div style={{ flex: 1, position: 'relative', minWidth: 0 }}>
                             <input className="b2b-input no-print" style={{ fontSize: '0.57rem', fontWeight: header.salesmanName ? 600 : 400 }}
                                 placeholder="Search salesperson…"
@@ -1100,11 +1335,12 @@ ${styles}
                         {/* Product */} <col />
                         {/* Company */} <col style={{ width: '9%' }} />
                         {/* Batch */}   <col style={{ width: '9.5%' }} />
-                        {/* Exp */}     <col style={{ width: '8%' }} />
+                        {/* Exp */}     <col style={{ width: '7%' }} />
                         {/* Per */}     <col style={{ width: '4.5%' }} />
                         {/* Qty */}     <col style={{ width: '5%' }} />
-                        {/* Rate */}    <col style={{ width: '10%' }} />
-                        {/* GST% */}    <col style={{ width: '5%' }} />
+                        {/* Rate */}    <col style={{ width: '8%' }} />
+                        {/* Disc% */}   <col style={{ width: '5%' }} />
+                        {/* GST% */}    <col style={{ width: '4.5%' }} />
                         {/* Amount */}  <col style={{ width: '12%' }} />
                         {/* Del */}     <col style={{ width: '2.5%' }} />
                     </colgroup>
@@ -1119,6 +1355,7 @@ ${styles}
                                 ['Per', 'center', '3px 1px'],
                                 ['Qty', 'center', '3px 1px'],
                                 ['Rate', 'right', '3px 3px'],
+                                ['Disc%', 'center', '3px 1px'],
                                 ['GST%', 'center', '3px 1px'],
                                 ['Amount', 'right', '3px 3px'],
                             ] as const).map(([label, align, pad]) => (
@@ -1219,6 +1456,13 @@ ${styles}
                                     <span className="print-val" style={{ textAlign: 'right' as const }}>{row.rate}</span>
                                 </td>
 
+                                {/* Disc% */}
+                                <td style={{ border: '1px solid #e8e8e8', padding: '1px 2px' }}>
+                                    <input type="number" min="0" max="100" step="0.1" className="b2b-input no-print" style={{ textAlign: 'center', fontSize: '0.72rem' }} value={row.discountPct ?? '0'}
+                                        onChange={e => handleRowChange(idx, 'discountPct', e.target.value)} onWheel={e => e.currentTarget.blur()} />
+                                    <span className="print-val" style={{ fontSize: '0.72rem' }}>{row.discountPct && parseFloat(row.discountPct) > 0 ? `${row.discountPct}%` : ''}</span>
+                                </td>
+
                                 {/* GST% */}
                                 <td style={{ border: '1px solid #e8e8e8', padding: '1px 2px' }}>
                                     <input type="number" className="b2b-input no-print" style={{ textAlign: 'center', fontSize: '0.72rem' }} value={row.gstPct}
@@ -1238,7 +1482,7 @@ ${styles}
                             </tr>
                         ))}
                         <tr style={{ background: '#f5f5f5', borderTop: '1.5px solid #333' }}>
-                            <td colSpan={9} style={{ border: '1px solid #ccc', padding: '4px 8px', textAlign: 'right' as const, fontWeight: 800, textTransform: 'uppercase' as const, letterSpacing: '0.04em', fontSize: '0.78rem' }}>Total</td>
+                            <td colSpan={10} style={{ border: '1px solid #ccc', padding: '4px 8px', textAlign: 'right' as const, fontWeight: 800, textTransform: 'uppercase' as const, letterSpacing: '0.04em', fontSize: '0.78rem' }}>Total</td>
                             <td style={{ border: '1px solid #ccc', padding: '4px 4px', textAlign: 'right' as const, fontWeight: 900, fontSize: '0.88rem' }}>{fmt(totalGross)}</td>
                             <td style={{ border: '1px solid #ccc' }}></td>
                         </tr>
@@ -1287,13 +1531,12 @@ ${styles}
                     {/* Col 2: Net Amount + Balance + Amount in Words */}
                     <div style={{ borderRight: '1px solid #aaa', display: 'flex', flexDirection: 'column' }}>
                         <div style={{ padding: '3px 6px', flex: 1, fontSize: '0.56rem', display: 'flex', flexDirection: 'column', gap: '1.5px' }}>
-                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', color: '#2E7D32' }}>
-                                <span>Discount (-)</span>
-                                <span style={{ display: 'flex', gap: '3px', alignItems: 'center' }}>
-                                    <input type="number" className="b2b-input no-print" style={{ width: '55px', textAlign: 'right', border: '1px solid #ccc', borderRadius: '3px', padding: '1px 3px', fontSize: '0.52rem' }} value={discount} onChange={e => setDiscount(e.target.value)} />
-                                    <span className="print-val">{discountAmt > 0 ? `-${fmt(discountAmt)}` : '—'}</span>
-                                </span>
-                            </div>
+                            {totalProductDiscount > 0 && (
+                                <div style={{ display: 'flex', justifyContent: 'space-between', color: '#2E7D32' }}>
+                                    <span>Total Discount (-)</span>
+                                    <span>-{fmt(totalProductDiscount)}</span>
+                                </div>
+                            )}
                             <div style={{ display: 'flex', justifyContent: 'space-between' }}>
                                 <span>Round Off</span><span>{fmt(roundOff)}</span>
                             </div>
@@ -1348,81 +1591,98 @@ ${styles}
                 </div>
             </div>
             ) : (
-            <div style={{ width: cardWidthPx, minHeight: cardMinHeightPx, maxWidth: '100%', margin: '0 auto', background: '#fff', color: '#000', fontFamily: "'Times New Roman', serif", boxShadow: '0 10px 40px rgba(0,0,0,0.1)', borderRadius: '10px', border: '1px solid #ddd', padding: '18px 22px' }} className="b2b-card b2b-a4">
+            <div style={{ width: cardWidthPx, minHeight: cardMinHeightPx, maxWidth: '100%', margin: '0 auto', background: '#fff', color: '#000', fontFamily: typ.fontFamily, fontSize: `${typ.baseFontPx}px`, boxShadow: '0 10px 40px rgba(0,0,0,0.1)', borderRadius: '8px', border: '1.5px solid #111', display: 'flex', flexDirection: 'column', overflow: 'hidden' }} className="b2b-card b2b-a4">
 
-                {/* ── TITLE + BUSINESS HEADER ── */}
-                <div style={{ textAlign: 'center', fontWeight: 700, fontSize: '1rem', letterSpacing: '0.15em', marginBottom: '2px' }}>GST INVOICE</div>
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', borderBottom: '2px solid #111', paddingBottom: '8px', marginBottom: '10px', flexWrap: 'wrap', gap: '0.5rem' }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-                        {branding?.logoUrl && <img src={branding.logoUrl} alt="Logo" style={{ height: '44px', objectFit: 'contain' }} />}
-                        <div>
-                            <h1 style={{ margin: 0, fontSize: '1.6rem', fontWeight: 900, letterSpacing: '-0.01em' }}>{sellerName}</h1>
-                            <div style={{ fontSize: '0.78rem', color: '#444', marginTop: '2px' }}>
-                                {branding?.address || tenantData?.location || 'Address'}<br />
-                                {branding?.gstin && <><strong>GSTIN:</strong> {branding.gstin} &nbsp;</>}
-                                <strong>Contact:</strong> {INVOICE_CONTACT_LABEL} &nbsp;
-                                {branding?.contact && <>Contact No.: {branding.contact}</>}
-                                {branding?.email && <>&nbsp; Email: {branding.email}</>}
+                {/* ── HEADER ── logo | identity (centre) | contact (right) — Invoice Settings → Header/Logo */}
+                {showHeaderSection && (
+                <div style={{ display: 'grid', gridTemplateColumns: '120px 1fr 190px', alignItems: 'start', borderBottom: '1.5px solid #111', padding: '8px 10px', gap: '8px' }}>
+                    {/* Left: logo (left) + licenses */}
+                    <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: '4px' }}>
+                        {showCardLogo && rd.logo.position === 'left' && <img src={cardLogoUrl} alt="Logo" style={{ maxWidth: rd.logo.widthPx || 110, maxHeight: rd.logo.heightPx || 64, objectFit: 'contain' }} />}
+                        {allLicenses.length > 0 && (
+                            <div style={{ fontSize: '0.56rem', color: '#555', lineHeight: 1.3 }}>
+                                {allLicenses.map(lic => <div key={lic.label}><strong>{lic.label}:</strong> {lic.number}</div>)}
                             </div>
-                            {allLicenses.length > 0 && (
-                                <div style={{ fontSize: '0.7rem', color: '#555', marginTop: '2px', display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
-                                    {allLicenses.map(lic => <span key={lic.label}><strong>{lic.label}:</strong> {lic.number}</span>)}
-                                </div>
-                            )}
-                        </div>
+                        )}
                     </div>
-                    <div style={{ textAlign: 'right', fontWeight: 700, fontSize: '1rem', color: '#111', border: '2px solid #111', padding: '4px 12px', borderRadius: '6px' }}>
-                        {header.modeOfPayment === 'Cash' ? 'CASH BILL' : 'CREDIT BILL'}
+                    {/* Centre: logo (centre) + name + GSTIN + address + TAX INVOICE band */}
+                    <div style={{ textAlign: 'center' }}>
+                        {showCardLogo && rd.logo.position === 'center' && <div style={{ display: 'flex', justifyContent: 'center', marginBottom: '4px' }}><img src={cardLogoUrl} alt="Logo" style={{ maxWidth: rd.logo.widthPx || 110, maxHeight: rd.logo.heightPx || 64, objectFit: 'contain' }} /></div>}
+                        <div style={{ fontWeight: 900, fontSize: `${typ.baseFontPx + 8}px`, letterSpacing: '0.02em' }}>{sellerName}</div>
+                        {hcfg.showGstin && branding?.gstin && <div style={{ fontWeight: 700, fontSize: `${typ.baseFontPx}px`, marginTop: '2px' }}>GSTIN - {branding.gstin}</div>}
+                        {hcfg.showAddress && (branding?.address || tenantData?.location) && <div style={{ fontSize: `${typ.baseFontPx - 1}px`, color: '#333', marginTop: '2px' }}>{branding?.address || tenantData?.location}</div>}
+                        {hcfg.showTitle && hcfg.title && <div style={{ display: 'inline-block', marginTop: '6px', padding: '2px 18px', border: '1.2px solid #111', borderRadius: '4px', fontWeight: 800, fontSize: `${typ.baseFontPx + 1}px`, letterSpacing: '0.08em' }}>{hcfg.title}</div>}
+                    </div>
+                    {/* Right: jurisdiction + customer care (red) + email (red) */}
+                    <div style={{ textAlign: 'right', fontSize: `${typ.baseFontPx - 1}px` }}>
+                        {showCardLogo && rd.logo.position === 'right' && <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: '4px' }}><img src={cardLogoUrl} alt="Logo" style={{ maxWidth: rd.logo.widthPx || 110, maxHeight: rd.logo.heightPx || 64, objectFit: 'contain' }} /></div>}
+                        {hcfg.showJurisdiction && hcfg.jurisdictionText && <div style={{ color: '#333', marginBottom: '4px' }}>{hcfg.jurisdictionText}</div>}
+                        {hcfg.showCustomerCare && branding?.contact && <div style={{ fontWeight: 800, color: '#c0392b' }}>{hcfg.customerCareLabel} - {branding.contact}</div>}
+                        {hcfg.showEmail && branding?.email && <div style={{ color: '#c0392b', marginTop: '3px', wordBreak: 'break-all' }}>{branding.email}</div>}
                     </div>
                 </div>
-
-                {/* ── GSTIN BANNER ── */}
-                {branding?.gstin && (
-                    <div style={{ textAlign: 'center', fontWeight: 700, fontSize: '0.9rem', marginBottom: '10px', letterSpacing: '0.05em' }}>
-                        GSTIN NO: {branding.gstin}
-                    </div>
                 )}
 
-                {/* ── BUYER + INVOICE META ── */}
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', marginBottom: '10px', border: '1px solid #222' }}>
-                    {/* Buyer box */}
-                    <div style={{ borderRight: '1px solid #222', padding: '8px' }}>
-                        <div className="b2b-label" style={{ marginBottom: '4px' }}>Details for Buyer (Billed &amp; Shipped To)</div>
-                        {/* Buyer name — retailer autocomplete (current handler) */}
-                        <div style={{ position: 'relative' }}>
-                            <input className="b2b-input no-print" style={{ fontWeight: 700, fontSize: '0.88rem' }} placeholder="Buyer / Retailer Name"
-                                value={header.buyerName}
-                                onChange={e => { setHeader(h => ({ ...h, buyerName: e.target.value, retailerId: '' })); setShowRetailerDropdown(e.target.value.length > 0); }}
-                                onFocus={() => header.buyerName.length > 0 && setShowRetailerDropdown(true)}
-                                onBlur={() => setTimeout(() => setShowRetailerDropdown(false), 200)} />
-                            <span className="print-val" style={{ fontWeight: 700, fontSize: '0.88rem' }}>{header.buyerName}</span>
-                            {showRetailerDropdown && (
-                                <div className="b2b-dropdown no-print" style={{ width: '100%' }}>
-                                    {retailers.filter(r => (r.name || '').toLowerCase().includes(header.buyerName.toLowerCase())).slice(0, 10).map(r => (
-                                        <div key={r.id} className="b2b-dropdown-item"
-                                            onMouseDown={() => {
-                                                setHeader(prev => ({ ...prev, retailerId: r.id, buyerName: r.name || '', buyerContact: r.number || prev.buyerContact, buyerAddress: `${r.atPost || ''}, Tal. ${r.taluka || ''}, Dist. ${r.district || ''}`.trim(), buyerGstin: r.gstin || prev.buyerGstin }));
-                                                applyRetailerBalance(r);
-                                                setShowRetailerDropdown(false);
-                                            }}>
-                                            <div style={{ fontWeight: 600 }}>{r.name}</div>
-                                            <div style={{ fontSize: '0.75rem', color: '#666' }}>{r.number} {r.atPost ? `• ${r.atPost}` : ''}</div>
-                                        </div>
-                                    ))}
-                                </div>
-                            )}
+                {/* ── CUSTOMER DETAILS (party) + INVOICE DETAILS (meta) — Invoice Settings sections ── */}
+                {(showParty || showMeta) && (() => {
+                    const pl: React.CSSProperties = { fontWeight: 700 };
+                    const prow: React.CSSProperties = { display: 'grid', gridTemplateColumns: '78px 1fr', gap: '4px', alignItems: 'start', fontSize: `${typ.baseFontPx - 1}px`, padding: '1px 0' };
+                    const mrow: React.CSSProperties = { display: 'grid', gridTemplateColumns: '96px 1fr', gap: '4px', alignItems: 'center', fontSize: `${typ.baseFontPx - 1}px`, padding: '1px 0' };
+                    return (
+                    <div style={{ display: 'grid', gridTemplateColumns: showParty && showMeta ? '1fr 1fr' : '1fr', borderBottom: '1.5px solid #111' }}>
+                    {/* Customer Details */}
+                    {showParty && (
+                    <div style={{ borderRight: showMeta ? '1.5px solid #111' : 'none', padding: '6px 10px' }}>
+                        <div style={{ fontWeight: 800, fontSize: `${typ.baseFontPx}px`, marginBottom: '3px', textDecoration: 'underline' }}>Customer Details :</div>
+                        {/* Name (retailer autocomplete) */}
+                        <div style={{ ...prow, position: 'relative' }}>
+                            <span style={pl}>Name</span>
+                            <div style={{ position: 'relative', minWidth: 0 }}>
+                                <input className="b2b-input no-print" style={{ fontWeight: 700 }} placeholder="Buyer / Retailer Name"
+                                    value={header.buyerName}
+                                    onChange={e => { setHeader(h => ({ ...h, buyerName: e.target.value, retailerId: '' })); setShowRetailerDropdown(e.target.value.length > 0); }}
+                                    onFocus={() => header.buyerName.length > 0 && setShowRetailerDropdown(true)}
+                                    onBlur={() => setTimeout(() => setShowRetailerDropdown(false), 200)} />
+                                <span className="print-val" style={{ fontWeight: 700 }}>: {header.buyerName}</span>
+                                {showRetailerDropdown && (
+                                    <div className="b2b-dropdown no-print" style={{ width: '100%' }}>
+                                        {retailers.filter(r => (r.name || '').toLowerCase().includes(header.buyerName.toLowerCase())).slice(0, 10).map(r => (
+                                            <div key={r.id} className="b2b-dropdown-item"
+                                                onMouseDown={() => {
+                                                    setHeader(prev => ({ ...prev, retailerId: r.id, buyerName: r.name || '', buyerContact: r.number || prev.buyerContact, buyerAddress: `${r.atPost || ''}, Tal. ${r.taluka || ''}, Dist. ${r.district || ''}`.trim(), buyerGstin: r.gstin || prev.buyerGstin }));
+                                                    applyRetailerBalance(r);
+                                                    setShowRetailerDropdown(false);
+                                                }}>
+                                                <div style={{ fontWeight: 600 }}>{r.name}</div>
+                                                <div style={{ fontSize: '0.75rem', color: '#666' }}>{r.number} {r.atPost ? `• ${r.atPost}` : ''}</div>
+                                            </div>
+                                        ))}
+                                    </div>
+                                )}
+                            </div>
                         </div>
                         {/* Address */}
-                        <div style={{ position: 'relative' }}>
-                            <textarea className="b2b-input no-print" style={{ display: 'block', marginTop: '3px', resize: 'none', minHeight: '40px' }} placeholder="Address" value={header.buyerAddress} onChange={e => setHeader(h => ({ ...h, buyerAddress: e.target.value }))} />
-                            <span className="print-val" style={{ whiteSpace: 'pre-wrap', marginTop: '3px', fontSize: '0.82rem' }}>{header.buyerAddress}</span>
+                        <div style={prow}>
+                            <span style={pl}>Address</span>
+                            <div style={{ minWidth: 0 }}>
+                                <textarea className="b2b-input no-print" style={{ display: 'block', resize: 'none', minHeight: '32px' }} placeholder="Address" value={header.buyerAddress} onChange={e => setHeader(h => ({ ...h, buyerAddress: e.target.value }))} />
+                                <span className="print-val" style={{ whiteSpace: 'pre-wrap' }}>: {header.buyerAddress}</span>
+                            </div>
                         </div>
-                        {/* GSTIN + validation (current) */}
-                        <div style={{ display: 'flex', gap: '8px', marginTop: '3px', flexWrap: 'wrap' }}>
-                            <span className="b2b-label">GST No.:</span>
-                            <div style={{ flexGrow: 1, minWidth: '120px' }}>
+                        {/* Mobile */}
+                        <div style={prow}>
+                            <span style={pl}>Mobile</span>
+                            <div style={{ minWidth: 0 }}>
+                                <input className="b2b-input no-print" placeholder="Phone No" value={header.buyerContact} onChange={e => setHeader(h => ({ ...h, buyerContact: e.target.value }))} onBlur={handleBuyerPhoneBlur} />
+                                <span className="print-val">: {header.buyerContact}</span>
+                            </div>
+                        </div>
+                        {/* GSTIN + validation */}
+                        <div style={prow}>
+                            <span style={pl}>GSTIN</span>
+                            <div style={{ minWidth: 0 }}>
                                 <input className="b2b-input no-print" style={{ width: '100%', textTransform: 'uppercase' }} placeholder="Buyer GSTIN" value={header.buyerGstin} onChange={e => setHeader(h => ({ ...h, buyerGstin: e.target.value.toUpperCase() }))} maxLength={15} />
-                                <span className="print-val" style={{ textTransform: 'uppercase' }}>{header.buyerGstin}</span>
+                                <span className="print-val" style={{ textTransform: 'uppercase' }}>: {header.buyerGstin}</span>
                                 {header.buyerGstin && (() => {
                                     const result = validateGSTIN(header.buyerGstin);
                                     return result.valid
@@ -1431,69 +1691,57 @@ ${styles}
                                 })()}
                             </div>
                         </div>
-                        {/* Contact — phone blur lookup (current) */}
-                        <div style={{ display: 'flex', gap: '8px', marginTop: '3px' }}>
-                            <span className="b2b-label">Contact No.:</span>
-                            <input className="b2b-input no-print" style={{ flexGrow: 1 }} placeholder="Phone No" value={header.buyerContact} onChange={e => setHeader(h => ({ ...h, buyerContact: e.target.value }))} onBlur={handleBuyerPhoneBlur} />
-                            <span className="print-val">{header.buyerContact}</span>
-                        </div>
                         {/* State */}
-                        <div style={{ display: 'flex', gap: '8px', marginTop: '3px' }}>
-                            <span className="b2b-label">State :</span>
-                            <input className="b2b-input no-print" style={{ flexGrow: 1 }} value={header.buyerState} onChange={e => setHeader(h => ({ ...h, buyerState: e.target.value }))} />
-                            <span className="print-val">{header.buyerState}</span>
+                        <div style={prow}>
+                            <span style={pl}>State</span>
+                            <div style={{ minWidth: 0 }}>
+                                <input className="b2b-input no-print" value={header.buyerState} onChange={e => setHeader(h => ({ ...h, buyerState: e.target.value }))} />
+                                <span className="print-val">: {header.buyerState}</span>
+                            </div>
                         </div>
                     </div>
+                    )}
 
-                    {/* Invoice meta */}
-                    <div style={{ padding: '8px', display: 'flex', flexDirection: 'column', gap: '4px' }}>
-                        <div style={{ display: 'grid', gridTemplateColumns: '130px 1fr', gap: '4px', alignItems: 'center' }}>
-                            <span className="b2b-label">Invoice No :</span>
-                            <span style={{ fontWeight: 700 }}>{displayInvoiceNo}</span>
+                    {/* Invoice Details */}
+                    {showMeta && (
+                    <div style={{ padding: '6px 10px' }}>
+                        <div style={mrow}>
+                            <span style={pl}>Invoice No</span>
+                            <span style={{ fontWeight: 700 }}>: {displayInvoiceNo}</span>
                         </div>
-                        <div style={{ display: 'grid', gridTemplateColumns: '130px 1fr', gap: '4px', alignItems: 'center' }}>
-                            <span className="b2b-label">Invoice Date :</span>
-                            <input type="date" className="b2b-input no-print" value={header.invoiceDate} onChange={e => setHeader(h => ({ ...h, invoiceDate: e.target.value }))} />
-                            <span className="print-val" style={{ gridColumn: 2 }}>{header.invoiceDate}</span>
+                        <div style={mrow}>
+                            <span style={pl}>Date</span>
+                            <span style={{ minWidth: 0 }}>
+                                <input type="date" className="b2b-input no-print" value={header.invoiceDate} onChange={e => setHeader(h => ({ ...h, invoiceDate: e.target.value }))} />
+                                <span className="print-val">: {header.invoiceDate}</span>
+                            </span>
                         </div>
-                        <div style={{ display: 'grid', gridTemplateColumns: '130px 1fr', gap: '4px', alignItems: 'center' }}>
-                            <span className="b2b-label">Terms of Delivery :</span>
-                            <input className="b2b-input no-print" placeholder="e.g. By Vehicle" value={header.termsOfDelivery} onChange={e => setHeader(h => ({ ...h, termsOfDelivery: e.target.value }))} />
-                            <span className="print-val" style={{ gridColumn: 2 }}>{header.termsOfDelivery}</span>
+                        <div style={mrow}>
+                            <span style={pl}>Payment</span>
+                            <span style={{ minWidth: 0 }}>
+                                <select className="b2b-input no-print" value={header.modeOfPayment} onChange={e => setHeader(h => ({ ...h, modeOfPayment: e.target.value }))}>
+                                    {PAYMENT_MODES.map(m => <option key={m} value={m}>{m}</option>)}
+                                </select>
+                                <span className="print-val">: {header.modeOfPayment}</span>
+                            </span>
                         </div>
-                        <div style={{ display: 'grid', gridTemplateColumns: '130px 1fr', gap: '4px', alignItems: 'center' }}>
-                            <span className="b2b-label" style={{ display: 'flex', alignItems: 'center', gap: '3px' }}><Truck size={11} /> Transporter :</span>
-                            <select className="b2b-input no-print" value={header.transporterId}
-                                onChange={e => { const t = transporters.find(x => x.id === e.target.value); setHeader(h => ({ ...h, transporterId: e.target.value, transporterName: t?.name || '', transporterContact: t?.mobile || '' })); }}>
-                                <option value="">— Select Transporter —</option>
-                                {transporters.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}
-                            </select>
-                            <span className="print-val" style={{ gridColumn: 2 }}>{header.transporterName || '—'}</span>
+                        <div style={mrow}>
+                            <span style={pl}>Terms</span>
+                            <span style={{ minWidth: 0 }}>
+                                <input className="b2b-input no-print" placeholder="e.g. By Vehicle" value={header.termsOfDelivery} onChange={e => setHeader(h => ({ ...h, termsOfDelivery: e.target.value }))} />
+                                <span className="print-val">: {header.termsOfDelivery}</span>
+                            </span>
                         </div>
-                        {header.transporterId && (
-                            <div style={{ display: 'grid', gridTemplateColumns: '130px 1fr', gap: '4px', alignItems: 'center' }}>
-                                <span className="b2b-label">Transporter Ph :</span>
-                                <input className="b2b-input no-print" placeholder="Transporter mobile" value={header.transporterContact} onChange={e => setHeader(h => ({ ...h, transporterContact: e.target.value }))} />
-                                <span className="print-val" style={{ gridColumn: 2 }}>{header.transporterContact}</span>
-                            </div>
-                        )}
-                        <div style={{ display: 'grid', gridTemplateColumns: '130px 1fr', gap: '4px', alignItems: 'center' }}>
-                            <span className="b2b-label">Mode of Payment :</span>
-                            <select className="b2b-input no-print" value={header.modeOfPayment} onChange={e => setHeader(h => ({ ...h, modeOfPayment: e.target.value }))}>
-                                {PAYMENT_MODES.map(m => <option key={m} value={m}>{m}</option>)}
-                            </select>
-                            <span className="print-val" style={{ gridColumn: 2 }}>{header.modeOfPayment}</span>
-                        </div>
-                        {/* Salesperson — CURRENT searchable dropdown + mandatory validation */}
-                        <div style={{ display: 'grid', gridTemplateColumns: '130px 1fr', gap: '4px', alignItems: 'center' }}>
-                            <span className="b2b-label" style={{ color: header.salesmanName ? undefined : '#c62828' }}>Salesman Name* :</span>
-                            <div style={{ position: 'relative' }}>
+                        {/* Salesman (optional, searchable) */}
+                        <div style={mrow}>
+                            <span style={pl}>Salesman</span>
+                            <div style={{ position: 'relative', minWidth: 0 }}>
                                 <input className="b2b-input no-print" style={{ fontWeight: header.salesmanName ? 600 : 400 }} placeholder="Search salesperson…"
                                     value={header.salesmanName ? header.salesmanName : salesmanSearch}
                                     onChange={e => { setSalesmanSearch(e.target.value); setHeader(h => ({ ...h, salesmanName: '', salesmanId: '' })); setShowSalesmanDropdown(true); }}
                                     onFocus={() => setShowSalesmanDropdown(true)}
                                     onBlur={() => setTimeout(() => setShowSalesmanDropdown(false), 200)} />
-                                <span className="print-val">{header.salesmanName}</span>
+                                <span className="print-val">: {header.salesmanName}</span>
                                 {showSalesmanDropdown && (
                                     <div className="b2b-dropdown no-print" style={{ minWidth: '180px' }}>
                                         {salesUsers.filter(u => (u.name || '').toLowerCase().includes(salesmanSearch.toLowerCase())).map(u => (
@@ -1510,212 +1758,185 @@ ${styles}
                                 )}
                             </div>
                         </div>
+                        {/* Transporter (optional) */}
+                        <div style={mrow}>
+                            <span style={{ ...pl, display: 'flex', alignItems: 'center', gap: '3px' }}><Truck size={10} /> Transporter</span>
+                            <span style={{ minWidth: 0 }}>
+                                <select className="b2b-input no-print" value={header.transporterId}
+                                    onChange={e => { const t = transporters.find(x => x.id === e.target.value); setHeader(h => ({ ...h, transporterId: e.target.value, transporterName: t?.name || '', transporterContact: t?.mobile || '' })); }}>
+                                    <option value="">— Select —</option>
+                                    {transporters.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}
+                                </select>
+                                <span className="print-val">: {header.transporterName || '—'}</span>
+                            </span>
+                        </div>
+                        {header.transporterId && (
+                            <div style={mrow}>
+                                <span style={pl}>Trans. Ph</span>
+                                <span style={{ minWidth: 0 }}>
+                                    <input className="b2b-input no-print" placeholder="Transporter mobile" value={header.transporterContact} onChange={e => setHeader(h => ({ ...h, transporterContact: e.target.value }))} />
+                                    <span className="print-val">: {header.transporterContact}</span>
+                                </span>
+                            </div>
+                        )}
+                        {/* Previous balance (editable) + computed Outstanding */}
+                        <div style={mrow}>
+                            <span style={pl}>Prev. Bal</span>
+                            <span style={{ minWidth: 0, display: 'flex', alignItems: 'center', gap: '4px' }}>
+                                <input type="number" className="b2b-input no-print" style={{ textAlign: 'left' }} placeholder="0.00" value={previousBalance} onChange={e => setPreviousBalance(e.target.value)} />
+                                <span className="print-val">: {previousBalance || '0.00'} DR</span>
+                            </span>
+                        </div>
+                        <div style={mrow}>
+                            <span style={pl}>Outstanding</span>
+                            <span style={{ fontWeight: 700 }}>: {netBalance.toLocaleString('en-IN')} DR</span>
+                        </div>
                     </div>
-                </div>
+                    )}
+                    </div>
+                    );
+                })()}
 
-                {/* ── ITEMS TABLE — CURRENT columns + logic, old visual styling ── */}
-                <div style={{ marginBottom: '10px', overflowX: 'auto' }}>
+                {/* ── ITEMS TABLE (configurable columns) — fills to push footer down ── */}
+                <div className="grow" style={{ flex: '1 0 auto' }}>
                     <table className="b2b-table">
                         <thead>
                             <tr>
-                                <th style={{ width: '30px' }}>S.No</th>
-                                <th style={{ minWidth: '150px' }}>Item Descriptions</th>
-                                <th style={{ width: '90px' }}>Company</th>
-                                <th style={{ width: '80px' }}>Batch No.</th>
-                                <th style={{ width: '72px' }}>Exp. Date</th>
-                                <th style={{ width: '48px' }}>Per</th>
-                                <th style={{ width: '48px' }}>GST %</th>
-                                <th style={{ width: '56px' }}>Qty</th>
-                                <th style={{ width: '70px' }}>Rate</th>
-                                <th style={{ width: '88px' }}>Gross Amount</th>
+                                {cardColumns.map(c => (
+                                    <th key={c.fieldKey} style={{ width: colWidth(c), textAlign: c.align }}>{c.label || c.fieldKey}</th>
+                                ))}
                                 <th className="no-print" style={{ width: '32px' }}></th>
                             </tr>
                         </thead>
                         <tbody>
                             {rows.map((row, idx) => (
                                 <tr key={idx}>
-                                    <td style={{ textAlign: 'center', verticalAlign: 'middle' }}>{idx + 1}</td>
-                                    {/* Item Description — CURRENT product search with keyboard nav */}
-                                    <td style={{ position: 'relative' }}>
-                                        {(() => {
-                                            const searchText = activeRowIndex === idx ? (rowSearch[idx] ?? row.itemDescription) : row.itemDescription;
-                                            const filtered = products.filter(p => (p.name || '').toLowerCase().includes((rowSearch[idx] || '').toLowerCase()) || (p.barcode && p.barcode === rowSearch[idx])).slice(0, 50);
-                                            return (<>
-                                                <input className="b2b-input no-print" style={{ fontWeight: row.productId ? 600 : 400 }} placeholder="Search product…" value={searchText}
-                                                    onChange={e => { setRowSearch(s => ({ ...s, [idx]: e.target.value })); setActiveRowIndex(e.target.value.length > 0 ? idx : null); setHighlightedProductIdx(-1); if (!e.target.value) handleRowChange(idx, 'itemDescription', ''); }}
-                                                    onFocus={() => { setActiveRowIndex(idx); setHighlightedProductIdx(-1); }}
-                                                    onBlur={() => setTimeout(() => setActiveRowIndex(null), 200)}
-                                                    onKeyDown={e => {
-                                                        if (activeRowIndex !== idx) return;
-                                                        if (e.key === 'ArrowDown') { e.preventDefault(); setHighlightedProductIdx(i => Math.min(i + 1, filtered.length - 1)); }
-                                                        else if (e.key === 'ArrowUp') { e.preventDefault(); setHighlightedProductIdx(i => Math.max(i - 1, -1)); }
-                                                        else if (e.key === 'Enter') { e.preventDefault(); const pick = highlightedProductIdx >= 0 ? filtered[highlightedProductIdx] : filtered.length === 1 ? filtered[0] : null; if (pick) { handleRowChange(idx, 'productId', pick.id); setActiveRowIndex(null); } }
-                                                    }} />
-                                                <span className="print-val">{row.itemDescription}</span>
-                                                {activeRowIndex === idx && filtered.length > 0 && (
-                                                    <div className="b2b-dropdown no-print">
-                                                        {filtered.map((p, pi) => (
-                                                            <div key={p.id} className="b2b-dropdown-item" style={{ background: pi === highlightedProductIdx ? '#e8f5e9' : undefined }}
-                                                                onMouseDown={() => { handleRowChange(idx, 'productId', p.id); setActiveRowIndex(null); }}>
-                                                                {p.name} <span style={{ color: '#888' }}>· ₹{p.retailerPrice || p.maxRetailPrice || 0}</span>
-                                                            </div>
-                                                        ))}
-                                                    </div>
-                                                )}
-                                            </>);
-                                        })()}
-                                    </td>
-                                    {/* Company — auto-filled, display only */}
-                                    <td style={{ textAlign: 'center' }}>{row.mfgCompany}</td>
-                                    {/* Batch No. */}
-                                    <td><input className="b2b-input no-print" style={{ textAlign: 'center' }} value={row.batchNo} onChange={e => handleRowChange(idx, 'batchNo', e.target.value)} /><span className="print-val">{row.batchNo}</span></td>
-                                    {/* Exp — MM/YY text input (current) */}
-                                    <td><input type="text" className="b2b-input no-print" style={{ textAlign: 'center' }} placeholder="MM/YY" value={toMonthYear(row.expDate)} onChange={e => handleRowChange(idx, 'expDate', fromMonthYear(e.target.value))} /><span className="print-val">{toMonthYear(row.expDate)}</span></td>
-                                    {/* Per */}
-                                    <td style={{ textAlign: 'center' }}><input className="b2b-input no-print" style={{ textAlign: 'center' }} value={row.per} onChange={e => handleRowChange(idx, 'per', e.target.value)} /><span className="print-val">{row.per}</span></td>
-                                    {/* GST% */}
-                                    <td style={{ textAlign: 'center' }}><input type="number" className="b2b-input no-print" style={{ textAlign: 'center' }} value={row.gstPct} onChange={e => handleRowChange(idx, 'gstPct', e.target.value)} onWheel={e => e.currentTarget.blur()} /><span className="print-val">{row.gstPct}</span></td>
-                                    {/* Qty */}
-                                    <td style={{ textAlign: 'center', fontWeight: 600 }}><input type="number" min="0" className="b2b-input no-print" style={{ textAlign: 'center', fontWeight: 600 }} placeholder="0" value={row.quantity} onChange={e => handleRowChange(idx, 'quantity', e.target.value)} onWheel={e => e.currentTarget.blur()} /><span className="print-val">{row.quantity}</span></td>
-                                    {/* Rate */}
-                                    <td style={{ textAlign: 'center' }}><input type="number" min="0" className="b2b-input no-print" style={{ textAlign: 'center' }} value={row.rate} onChange={e => handleRowChange(idx, 'rate', e.target.value)} onWheel={e => e.currentTarget.blur()} /><span className="print-val">{row.rate}</span></td>
-                                    {/* Gross Amount */}
-                                    <td style={{ textAlign: 'center', fontWeight: row.grossAmount ? 600 : 400 }}>{row.grossAmount ? fmt(row.grossAmount) : ''}</td>
+                                    {cardColumns.map(c => renderEditCell(c, row, idx))}
                                     {/* Delete */}
                                     <td className="no-print" style={{ textAlign: 'center', padding: '2px' }}>
                                         <button onClick={() => removeRow(idx)} style={{ border: 'none', background: 'transparent', cursor: 'pointer', color: '#e53935', padding: '2px' }}><Trash2 size={14} /></button>
                                     </td>
                                 </tr>
                             ))}
-                            {/* TOTAL row */}
-                            <tr style={{ fontWeight: 700, background: '#f9f9f9' }}>
-                                <td colSpan={9} style={{ textAlign: 'right', paddingRight: '8px' }}>TOTAL</td>
-                                <td style={{ textAlign: 'center' }}>{fmt(totalGross)}</td>
-                                <td className="no-print"></td>
-                            </tr>
+                            {/* Adaptive filler row — full-page look (no TOTAL row; totals live in the footer) */}
+                            {cardFillerH > 0 && (
+                                <tr>
+                                    {cardColumns.map(c => <td key={c.fieldKey} style={{ height: `${cardFillerH}px` }}></td>)}
+                                    <td className="no-print"></td>
+                                </tr>
+                            )}
                         </tbody>
                     </table>
-                    <button className="no-print" onClick={addRow} style={{ marginTop: '6px', display: 'flex', alignItems: 'center', gap: '4px', background: 'transparent', border: '1px dashed #999', borderRadius: '6px', padding: '4px 12px', cursor: 'pointer', fontSize: '0.82rem', color: '#555' }}>
+                    <button className="no-print" onClick={addRow} style={{ margin: '6px 0 0 6px', display: 'flex', alignItems: 'center', gap: '4px', background: 'transparent', border: '1px dashed #999', borderRadius: '6px', padding: '4px 12px', cursor: 'pointer', fontSize: '0.82rem', color: '#555' }}>
                         <Plus size={14} /> Add Row
                     </button>
                 </div>
 
-                {/* ── GST SUMMARY + NET AMOUNT ── */}
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', marginBottom: '10px', border: '1px solid #222' }}>
-                    {/* GST breakdown */}
-                    <div style={{ borderRight: '1px solid #222', padding: '8px' }}>
-                        <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.8rem' }}>
+                {/* ── AMOUNT IN WORDS ── */}
+                {sm.showNetAmount && (
+                    <div style={{ borderTop: '1.5px solid #111', padding: '4px 10px', fontWeight: 700, fontSize: `${typ.baseFontPx - 1}px` }}>
+                        RS. {numberToWords(netAmount).toUpperCase()}
+                    </div>
+                )}
+
+                {/* ── GST BREAKUP TABLE (Invoice Settings → Sections: Tax Summary) ── */}
+                {showTaxSummary && (
+                    <div style={{ borderTop: '1.5px solid #111', padding: '6px 10px' }}>
+                        <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: `${typ.baseFontPx - 2}px` }}>
                             <thead>
                                 <tr>
-                                    {['Taxable Value', 'Central Tax Rate', 'Amount', 'State Tax Rate', 'Amount', 'Total Tax Amount'].map(h => (
-                                        <th key={h} style={{ border: '1px solid #ccc', padding: '3px 5px', background: '#f2f2f2' }}>{h}</th>
+                                    {['Taxable Value', 'CGST Rate', 'CGST Amt', 'SGST Rate', 'SGST Amt', 'Total Tax'].map(h => (
+                                        <th key={h} style={{ border: '1px solid #111', padding: '3px 5px', background: '#f2f2f2' }}>{h}</th>
                                     ))}
                                 </tr>
                             </thead>
                             <tbody>
                                 <tr>
-                                    <td style={{ border: '1px solid #ccc', padding: '3px 5px', textAlign: 'center' }}>{fmt(computedTaxable)}</td>
-                                    <td style={{ border: '1px solid #ccc', padding: '3px 5px', textAlign: 'center' }}>{cgstPct}%</td>
-                                    <td style={{ border: '1px solid #ccc', padding: '3px 5px', textAlign: 'center' }}>{fmt(totalCgst)}</td>
-                                    <td style={{ border: '1px solid #ccc', padding: '3px 5px', textAlign: 'center' }}>{sgstPct}%</td>
-                                    <td style={{ border: '1px solid #ccc', padding: '3px 5px', textAlign: 'center' }}>{fmt(totalSgst)}</td>
-                                    <td style={{ border: '1px solid #ccc', padding: '3px 5px', textAlign: 'center' }}>{fmt(totalTax)}</td>
-                                </tr>
-                                <tr>
-                                    <td style={{ border: '1px solid #ccc', padding: '3px 5px', fontWeight: 700 }}>Total: {fmt(taxableValue)}</td>
-                                    <td colSpan={4}></td>
-                                    <td style={{ border: '1px solid #ccc', padding: '3px 5px', fontWeight: 700, textAlign: 'center' }}>{fmt(totalTax)}</td>
+                                    <td style={{ border: '1px solid #111', padding: '3px 5px', textAlign: 'center' }}>{fmt(computedTaxable)}</td>
+                                    <td style={{ border: '1px solid #111', padding: '3px 5px', textAlign: 'center' }}>{halfTaxPct}%</td>
+                                    <td style={{ border: '1px solid #111', padding: '3px 5px', textAlign: 'center' }}>{fmt(totalCgst)}</td>
+                                    <td style={{ border: '1px solid #111', padding: '3px 5px', textAlign: 'center' }}>{halfTaxPct}%</td>
+                                    <td style={{ border: '1px solid #111', padding: '3px 5px', textAlign: 'center' }}>{fmt(totalSgst)}</td>
+                                    <td style={{ border: '1px solid #111', padding: '3px 5px', textAlign: 'center' }}>{fmt(totalTax)}</td>
                                 </tr>
                             </tbody>
                         </table>
                     </div>
-                    {/* Net amount */}
-                    <div style={{ padding: '8px', display: 'flex', flexDirection: 'column', gap: '3px', fontSize: '0.82rem' }}>
-                        <div style={{ display: 'flex', justifyContent: 'space-between' }}><span>Output CGST@{cgstPct}%</span><span>{fmt(totalCgst)}</span></div>
-                        <div style={{ display: 'flex', justifyContent: 'space-between' }}><span>Output SGST@{sgstPct}%</span><span>{fmt(totalSgst)}</span></div>
-                        <div style={{ display: 'flex', justifyContent: 'space-between' }}><span>Round Off</span><span>{fmt(roundOff)}</span></div>
-                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                            <span>Discount (-)</span>
-                            <span style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
-                                <input type="number" className="b2b-input no-print" style={{ width: '70px', textAlign: 'right', border: '1px solid #ccc', borderRadius: '3px', padding: '1px 4px' }} value={discount} onChange={e => setDiscount(e.target.value)} />
-                                <span className="print-val">{discountAmt > 0 ? fmt(discountAmt) : '0.00'}</span>
-                            </span>
+                )}
+
+                {/* ── FOOTER: Terms | Bank | Financial summary ── */}
+                {(showTermsCol || showBankCol || showTotalsCol) && (
+                <div style={{ display: 'grid', gridTemplateColumns: footerColTemplate, borderTop: '1.5px solid #111' }}>
+                    {/* Terms & Conditions (text from Business Information) */}
+                    {showTermsCol && (
+                        <div style={{ borderRight: '1.5px solid #111', padding: '6px 8px', fontSize: `${typ.baseFontPx - 3}px`, lineHeight: 1.35 }}>
+                            <div style={{ fontWeight: 800, fontSize: `${typ.baseFontPx - 1}px`, marginBottom: '3px', textDecoration: 'underline' }}>{tc.heading}</div>
+                            {termLines.length
+                                ? termLines.map((t, i) => <div key={i}>{/^\d/.test(t) ? '' : `${i + 1}) `}{t}</div>)
+                                : <div style={{ color: '#777' }}>&nbsp;</div>}
                         </div>
-                        <div style={{ borderTop: '2px solid #111', marginTop: '4px', paddingTop: '4px', display: 'flex', justifyContent: 'space-between', fontWeight: 900, fontSize: '1rem' }}>
-                            <span>NET AMOUNT</span><span>₹{netAmount.toLocaleString('en-IN')}</span>
+                    )}
+                    {/* Bank Details (text from Business Information) */}
+                    {showBankCol && (
+                        <div style={{ borderRight: showTotalsCol ? '1.5px solid #111' : 'none', padding: '6px 8px', fontSize: `${typ.baseFontPx - 2}px`, lineHeight: 1.5 }}>
+                            <div style={{ fontWeight: 800, fontSize: `${typ.baseFontPx - 1}px`, marginBottom: '3px', textAlign: 'center' }}>{bk.heading}</div>
+                            {bankLines.length ? bankLines.map((l, i) => <div key={i}>{l}</div>) : <div style={{ color: '#777' }}>&nbsp;</div>}
+                            {branding?.upiId && (
+                                <div className="no-print" style={{ marginTop: '6px', textAlign: 'center' }}>
+                                    <UpiQrCode upiId={branding.upiId} payeeName={sellerName} amount={netAmount} transactionNote={displayInvoiceNo} size={56} />
+                                    <div style={{ fontSize: '0.6rem', color: '#666' }}>Scan to Pay</div>
+                                </div>
+                            )}
                         </div>
+                    )}
+                    {/* Financial summary (reads precomputed totals) */}
+                    {showTotalsCol && (
+                        <div style={{ padding: '6px 8px', fontSize: `${typ.baseFontPx - 1}px` }}>
+                            {sm.showFreight && <div style={{ display: 'flex', justifyContent: 'space-between', padding: '1px 0' }}><span>{sm.freightLabel}</span><span>{fmt(freightCharges)}</span></div>}
+                            {sm.showTotalQty && <div style={{ display: 'flex', justifyContent: 'space-between', padding: '1px 0' }}><span>TOT QTY</span><span>{totalQty}</span></div>}
+                            {sm.showTotalFreeQty && <div style={{ display: 'flex', justifyContent: 'space-between', padding: '1px 0' }}><span>TOT FREE QTY</span><span>{totalFreeQty}</span></div>}
+                            {sm.showDiscount && totalProductDiscount > 0 && (
+                                <div style={{ display: 'flex', justifyContent: 'space-between', padding: '1px 0', color: '#2E7D32' }}>
+                                    <span>TOTAL DISC</span>
+                                    <span>-{fmt(totalProductDiscount)}</span>
+                                </div>
+                            )}
+                            {sm.showGstAmount && <div style={{ display: 'flex', justifyContent: 'space-between', padding: '1px 0' }}><span>GST AMT</span><span>{fmt(totalTax)}</span></div>}
+                            {sm.showRoundOff && <div style={{ display: 'flex', justifyContent: 'space-between', padding: '1px 0' }}><span>ROUND OFF</span><span>{fmt(roundOff)}</span></div>}
+                            {sm.showNetAmount && (
+                                <div style={{ marginTop: '4px', borderTop: '1.5px solid #111', paddingTop: '4px', display: 'flex', justifyContent: 'space-between', fontWeight: 800 }}>
+                                    <span>{sm.netAmountLabel}</span><span>{netAmount.toLocaleString('en-IN')}</span>
+                                </div>
+                            )}
+                        </div>
+                    )}
+                </div>
+                )}
+
+                {/* ── SIGNATURES ── */}
+                {showSigSection && (
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', borderTop: '1.5px solid #111', minHeight: '48px' }}>
+                    <div style={{ padding: '8px 10px', display: 'flex', alignItems: 'flex-end', fontSize: `${typ.baseFontPx - 1}px` }}>
+                        {ft.showCustomerSignature ? ft.customerSignatureLabel : ''}
+                    </div>
+                    <div style={{ padding: '8px 10px', display: 'flex', flexDirection: 'column', alignItems: 'flex-end', justifyContent: 'space-between', fontSize: `${typ.baseFontPx - 1}px` }}>
+                        {branding?.signatureUrl ? <img src={branding.signatureUrl} alt="" style={{ height: '40px', maxWidth: '150px', objectFit: 'contain' }} /> : <span></span>}
+                        {ft.showAuthorisedSignatory && <div style={{ fontWeight: 700 }}>{ft.authorisedSignatoryLabel} {sellerName}</div>}
                     </div>
                 </div>
+                )}
 
-                {/* ── AMOUNT IN WORDS ── */}
-                <div style={{ border: '1px solid #222', marginBottom: '10px', display: 'grid', gridTemplateColumns: '100px 1fr', alignItems: 'stretch' }}>
-                    <div style={{ borderRight: '1px solid #222', padding: '6px', fontWeight: 700, display: 'flex', alignItems: 'center', fontSize: '0.82rem' }}>Amount in Words</div>
-                    <div style={{ padding: '6px', fontWeight: 600, fontSize: '0.85rem', fontStyle: 'italic' }}>INR {numberToWords(netAmount)}</div>
-                </div>
-
-                {/* ── ACCOUNT STATEMENT + BANK DETAILS ── */}
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', marginBottom: '10px', border: '1px solid #222' }}>
-                    {/* Account statement / balance */}
-                    <div style={{ borderRight: '1px solid #222', padding: '8px', fontSize: '0.82rem' }}>
-                        <div className="b2b-label" style={{ marginBottom: '6px' }}>Account Statement</div>
-                        <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '3px' }}>
-                            <span title="Pulled from the partner's outstanding dues; edit if needed">Previous Balance</span>
-                            <span style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
-                                <input type="number" className="b2b-input no-print" style={{ width: '80px', textAlign: 'right', border: '1px solid #ccc', borderRadius: '3px', padding: '1px 4px' }} value={previousBalance} placeholder="0.00" onChange={e => setPreviousBalance(e.target.value)} />
-                                <span className="print-val">{previousBalance || '0.00'}</span>
-                                <span style={{ fontSize: '0.75rem', color: '#666' }}>Dr</span>
-                            </span>
-                        </div>
-                        <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '3px' }}>
-                            <span>Current Invoice</span><span style={{ fontWeight: 600 }}>₹{netAmount.toLocaleString('en-IN')} Dr</span>
-                        </div>
-                        <div style={{ display: 'flex', justifyContent: 'space-between', borderTop: '1px solid #ccc', paddingTop: '3px', fontWeight: 700 }}>
-                            <span>Net Balance</span><span>₹{netBalance.toLocaleString('en-IN')} Dr</span>
-                        </div>
-                    </div>
-                    {/* Bank details + UPI QR */}
-                    <div style={{ padding: '8px', fontSize: '0.8rem' }}>
-                        <div className="b2b-label" style={{ marginBottom: '4px' }}>Company's Bank Details for NEFT / RTGS :</div>
-                        <div style={{ whiteSpace: 'pre-line', color: '#333', marginBottom: '8px', lineHeight: 1.6 }}>{branding?.bankDetails || DEFAULT_BANK_DETAILS || '—'}</div>
-                        {branding?.upiId && (
-                            <div style={{ marginTop: '8px', borderTop: '1px solid #ccc', paddingTop: '6px' }}>
-                                <UpiQrCode upiId={branding.upiId} payeeName={sellerName} amount={netAmount} transactionNote={displayInvoiceNo} size={80} />
-                                <div style={{ fontSize: '0.7rem', color: '#666' }}>Scan to Pay</div>
-                            </div>
-                        )}
-                    </div>
-                </div>
-
-                {/* ── REMARK ── */}
-                <div style={{ border: '1px solid #222', padding: '5px 8px', fontSize: '0.82rem', display: 'flex', alignItems: 'center', gap: '8px' }}>
-                    <strong>REMARK :</strong>
-                    <input className="b2b-input no-print" style={{ flexGrow: 1 }} placeholder="Any remarks here..." value={remarks} onChange={e => setRemarks(e.target.value)} />
-                    <span className="print-val" style={{ flexGrow: 1 }}>{remarks}</span>
-                </div>
-
-                {/* ── DECLARATION + AUTHORISED SIGNATURE ── */}
-                <div style={{ border: '1px solid #222', borderTop: 'none', marginBottom: '10px', display: 'grid', gridTemplateColumns: '1fr 1fr' }}>
-                    <div style={{ borderRight: '1px solid #222', padding: '8px', fontSize: '0.75rem' }}>
-                        <div className="b2b-label" style={{ marginBottom: '3px' }}>Declaration :</div>
-                        <div style={{ color: '#444', lineHeight: 1.5 }}>We declare that this invoice shows the actual price of the goods described and that all particulars are true and correct.</div>
-                        <div style={{ marginTop: '18px', borderTop: '1px solid #555', paddingTop: '3px', width: '150px', textAlign: 'center', fontSize: '0.72rem' }}>Customer Signature</div>
-                    </div>
-                    <div style={{ padding: '8px', display: 'flex', flexDirection: 'column', alignItems: 'flex-end', justifyContent: 'space-between', fontSize: '0.8rem' }}>
-                        <div style={{ fontWeight: 700 }}>For {sellerName}</div>
-                        {branding?.signatureUrl && <img src={branding.signatureUrl} alt="" style={{ height: '46px', maxWidth: '160px', objectFit: 'contain', marginTop: '4px' }} />}
-                        <div style={{ borderTop: '1px solid #555', paddingTop: '4px', minWidth: '140px', textAlign: 'center', marginTop: branding?.signatureUrl ? '4px' : '28px' }}>{branding?.signatureName || 'Authorised Signatory'}</div>
-                    </div>
-                </div>
-
-                {/* ── JURISDICTION ── */}
-                <div style={{ textAlign: 'center', fontWeight: 700, fontSize: '0.82rem', letterSpacing: '0.06em', marginBottom: '4px' }}>SUBJECT TO PUNE JURISDICTION</div>
+                {/* ── SOFTWARE ATTRIBUTION ── */}
+                {ft.showSoftwareAttribution && (
+                    <div style={{ textAlign: 'center', padding: '5px 8px', fontSize: `${typ.baseFontPx - 3}px`, color: '#555', borderTop: '1.5px solid #111' }}>{ft.attributionText}</div>
+                )}
             </div>
             )}
+            </div>
 
             {/* ── ACTION BUTTONS ── */}
             {(() => {
                 const missingFields = [
-                    !header.salesmanName && 'Salesperson',
                     activeRows.length === 0 && 'at least one item',
                 ].filter(Boolean);
                 const isDisabled = isProcessing || missingFields.length > 0 || isLocked;

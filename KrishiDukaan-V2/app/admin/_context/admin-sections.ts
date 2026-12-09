@@ -11,7 +11,11 @@ export const ADMIN_SECTIONS = [
   "overview", "analytics", "orders", "payments", "users", "subscriptions", "pricing", "products",
   "reels", "discounts", "inventory", "companies", "hubs", "banners", "reports", "messages",
   "whatsapp", "support", "blog", "team", "salesTeam", "referrals", "payouts", "routePayouts", "moderation",
-  "appVersion", "aboutPage",
+  "appVersion", "aboutPage", "enquiries",
+  // Sales-dealer write permissions (finer-grained than salesTeam which is read-only)
+  "salesDealerEdit", "salesDealerDelete",
+  // Audit log — append-only trail for sales team mutations and CSV exports
+  "auditLog",
 ] as const;
 
 export type AdminSection = (typeof ADMIN_SECTIONS)[number];
@@ -37,11 +41,15 @@ export function sectionsForPath(pathname: string): AdminSection[] {
   const seg = pathname.split("/")[2] ?? "";
   if (!seg) return ["overview"];
   if (seg === "sales-team") return ["salesTeam"];
+  if (seg === "audit-log") return ["auditLog"];
+  if (seg === "customer-history") return ["orders", "users"];
   if (seg === "route-payouts") return ["routePayouts"];
   if (seg === "payouts") return ["payouts", "routePayouts"];
   if (seg === "app-version") return ["appVersion"];
   if (seg === "about-page") return ["aboutPage"];
-  if (seg === "search-insights") return ["analytics"];
+  if (seg === "search-insights" || seg === "search-links") return ["analytics"];
+  if (seg === "courier") return ["orders"];
+  if (seg === "page-content") return ["products"];
   return (ADMIN_SECTIONS as readonly string[]).includes(seg) ? [seg as AdminSection] : ["overview"];
 }
 
@@ -49,6 +57,8 @@ export function sectionsForPath(pathname: string): AdminSection[] {
 export function pathForSection(section: AdminSection): string {
   if (section === "overview") return "/admin";
   if (section === "salesTeam") return "/admin/sales-team";
+  if (section === "auditLog") return "/admin/audit-log";
+  if (section === "salesDealerEdit" || section === "salesDealerDelete") return "/admin/sales-team";
   if (section === "routePayouts") return "/admin/payouts?tab=overview";
   if (section === "appVersion") return "/admin/app-version";
   if (section === "aboutPage") return "/admin/about-page";

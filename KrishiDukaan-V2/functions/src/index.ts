@@ -7,6 +7,7 @@ import { queueWaNotification } from "./wa-notify";
 import { looksLikePhone, firstPhone, notify, displayName } from "./notify";
 import { recordEngagement } from "./notifications/engagement";
 import { reconcileAllOwnerSeats } from "./subscriptions/owner-seats";
+import { accountOnline } from "./marketplace/online-eligibility";
 
 export { sendWaNotification, retryWaNotifications, webhookReceiver } from "./wa-dispatch";
 export { transcodeReel } from "./reels/media/transcodeReel";
@@ -16,6 +17,8 @@ export { compressOldReels } from "./reels/media/compressOldReels";
 export { releaseTransferOnDelivery } from "./route-release";
 export { syncPayoutStatus, trackPayoutOnOrderWrite, syncPayoutsNow } from "./payouts/payout-status";
 export { payAfterKyc } from "./payouts/pay-after-kyc";
+export { stampOrderSettlement } from "./payouts/settlement-store";
+export { paySettlementTopUps } from "./payouts/settlement-topups";
 export {
   notifyOwnerOnReelRepost,
   flushEngagementNotifications,
@@ -29,11 +32,19 @@ export { sendStoreAnalyticsDigest } from "./notifications/digest";
 export {
   syncMarketplaceCardOnProductWrite,
   syncMarketplaceCardOnReviewWrite,
+  syncMarketplaceCardOnSearchLinkWrite,
   recomputeDueMarketplaceCards,
   reconcileMarketplaceCards,
 } from "./marketplace/cards";
 export { syncMaxDiscountOnProductWrite } from "./marketplace/max-discount";
 export { normalizeProductOwnerOnWrite } from "./marketplace/owner-fields";
+export {
+  syncOnlineDeliverySwitchOnUser,
+  syncOnlineDeliverySwitchOnProfile,
+  syncOnlineDeliverySwitchOnRetailer,
+  syncOnlineDeliverySwitchOnManufacturer,
+  reconcileOnlineAvailability,
+} from "./marketplace/online-eligibility";
 export {
   markStoreDirectoryDirtyOnRetailer,
   markStoreDirectoryDirtyOnManufacturer,
@@ -43,8 +54,11 @@ export {
   rebuildStoreDirectoryIfDirty,
 } from "./stores/directory";
 export { raiseAbandonedCheckoutEnquiries } from "./notifications/enquiries";
+export { remindAbandonedCarts, notifyCustomerRefundProcessed } from "./notifications/cart-refund";
 export { notifySellerOfOrderOffer, expireOrderReassignments, notifyOnAdminReassignment } from "./notifications/reassignment";
 export { generateInvoiceOnAccept, sweepMissingInvoices } from "./orders/invoices";
+export { shipOrderOnChange, shipmentSweep, courierWebhook } from "./shipping/triggers";
+export { courierWalletWatch } from "./shipping/wallets";
 export {
   remindIncompleteProfiles,
   remindIncompletePayoutDetails,
@@ -190,10 +204,14 @@ export const syncSellerProductToCanonical = onDocumentWritten(
     // this online — explicit isOnline wins; otherwise derive from sellMode.
     // Missing/unset entirely defaults to false (never advertise online
     // delivery a seller never explicitly turned on).
+    // AND the store's account-level Online Delivery switch, read exactly as
+    // checkout reads it: an entry that says "online" for a store checkout will
+    // refuse is how customers ended up at a failed payment
+    // (marketplace/online-eligibility.ts).
     const isOnline =
-      typeof d.isOnline === "boolean"
-        ? d.isOnline
-        : d.sellMode === "online_delivery";
+      (typeof d.isOnline === "boolean" ? d.isOnline : d.sellMode === "online_delivery") &&
+      d.isActive !== false &&
+      (await accountOnline(ownerPhone.startsWith("+91") ? ownerPhone : (ownerPhone ? `+91${ownerPhone.replace(/\D/g, "").slice(-10)}` : "")));
 
     // ── 1. Update canonical availability[] entry ──────────────────────────────
     try {
@@ -342,11 +360,22 @@ export const syncSellerProductToCanonical = onDocumentWritten(
  * doc. The existing syncSellerProductToCanonical trigger then propagates the
  * stock change to the canonical availability[] entry automatically.
  */
-export const decrementStockOnOrder = onDocumentCreated(
+export const decrementStockOnOrder = onDocumentWritten(
   { document: "orders/{orderId}", region: "asia-south1" },
   async (event) => {
-    const data = event.data?.data() as Record<string, unknown> | undefined;
-    if (!data) return;
+    // Fire exactly ONCE, when the order becomes active:
+    //   - a normal order: on creation (no `awaitingPayment`), or
+    //   - a retailer manual pay-by-link order: when the Razorpay webhook clears
+    //     `awaitingPayment` on payment (the order was created unpaid, so stock must
+    //     not be reserved until the money is in).
+    // Any ordinary later update (status changes, etc.) is skipped — stock was
+    // already decremented when the order first became active.
+    const data = event.data?.after?.data() as Record<string, unknown> | undefined;
+    if (!data) return; // deleted
+    if (data.awaitingPayment === true) return; // still unpaid — wait for payment
+    const before = event.data?.before?.data() as Record<string, unknown> | undefined;
+    const becameActive = !before || before.awaitingPayment === true;
+    if (!becameActive) return; // already decremented on an earlier write
 
     const items = Array.isArray(data.items) ? (data.items as Record<string, unknown>[]) : [];
     const sellerPhone = String(data.sellerPhone ?? data.sellerId ?? "");
@@ -686,6 +715,12 @@ export const notifySellerOnOrder = onDocumentCreated(
     const d = event.data?.data() as Record<string, unknown> | undefined;
     if (!d) return;
 
+    // A retailer manual pay-by-link order created UNPAID (awaitingPayment): the
+    // seller made it themselves and it isn't paid yet, so suppress the "new order"
+    // alert. It is released (and the customer confirmed) only once the Razorpay
+    // webhook marks it paid — see app/lib/manual-order-link.ts.
+    if (d.awaitingPayment === true) return;
+
     const orderId   = event.params.orderId;
     const sellerType = String(d.sellerType ?? "unknown");
     const sellerId   = String(d.sellerId   ?? "");
@@ -834,6 +869,12 @@ export const notifyCustomerOnOrderStatus = onDocumentWritten(
     if (!after?.exists) return;
     const d = after.data() as Record<string, unknown>;
 
+    // An unpaid retailer manual pay-by-link order: hold ALL customer notifications
+    // until the Razorpay webhook confirms payment (which clears awaitingPayment and
+    // sends the confirmation itself). Never imply the order is confirmed/paid before
+    // the money is in.
+    if (d.awaitingPayment === true) return;
+
     const status = String(d.status ?? "");
     const before = event.data?.before;
     if (before?.exists) {
@@ -892,11 +933,11 @@ export const notifyCustomerOnOrderStatus = onDocumentWritten(
       ],
       rejected: [
         "Order declined ❌",
-        `${store} couldn't fulfil your order for ${itemSummary}. If you paid online, it's been refunded automatically.`,
+        `${store} couldn't fulfil your order for ${itemSummary}. If you paid online, your refund has been started. We'll notify you when it's processed.`,
       ],
       cancelled: [
         "Order cancelled",
-        `Your order for ${itemSummary} was cancelled. If you paid online, it's been refunded automatically.`,
+        `Your order for ${itemSummary} was cancelled. If you paid online, your refund has been started. We'll notify you when it's processed.`,
       ],
     };
     const msg = messages[status];

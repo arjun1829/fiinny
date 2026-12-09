@@ -31,7 +31,7 @@ import { getTenantCollection, getTenantDoc } from '../utils/tenantPath';
 import { prepareStockDeduction, recordStockMovements, formatLowStockAlert } from '../utils/stockDeduction';
 import { getInvoiceProductCategories, getAllConfiguredLicenses } from '../utils/invoiceCategories';
 import { logAudit } from '../utils/auditLog';
-import { PosInvoicePreview, numberToWords, toMonthYear } from '../components/PosInvoicePreview';
+import { PosInvoicePreview, numberToWords, toMonthYear, posReprintProps } from '../components/PosInvoicePreview';
 import { AGRI_CATEGORIES, INVOICE_CONTACT_LABEL } from '../utils/constants';
 import { fetchInvoiceTemplate, fetchInvoiceBranding } from '../services/invoiceTemplateService';
 import { motion, AnimatePresence } from 'framer-motion';
@@ -47,6 +47,7 @@ interface Product {
     boxCapacity: number;
     baseUnit: string;
     unit?: string;
+    unitSize?: number;   // Numeric package size (e.g. 5 for a "5 Kg" bag)
     quantity: number;
     loosePieces: number;
     gstPct?: number;
@@ -1448,21 +1449,9 @@ export default function POSPage() {
             <div id="pos-print-root">
                 {reprintOrder ? (
                     <PosInvoicePreview
-                        cart={(reprintOrder.lineItems || []).map((li: any) => ({
-                            name: li.productName, cartQuantity: li.quantity, baseUnit: li.unit,
-                            sellingPrice: li.mrp, maxRetailPrice: li.mrp, cartTotal: li.amount, gstPct: li.gstPct,
-                            mfgCompany: li.mfgCompany, batchNo: li.batchNo, expDate: li.expDate,
-                        }))}
-                        customer={{ name: reprintOrder.retailerName, phone: reprintOrder.phoneNumber, address: reprintOrder.address, pin: reprintOrder.pin, taluka: reprintOrder.taluka, district: reprintOrder.district }}
+                        {...posReprintProps(reprintOrder)}
                         branding={branding}
-                        billNumber={reprintOrder.orderNumber}
-                        transportCharges={reprintOrder.transportCharges || 0}
-                        laborCharges={reprintOrder.laborCharges || 0}
-                        discount={reprintOrder.discount || 0}
-                        grandTotal={reprintOrder.grandTotal || 0}
                         billFormat={billFormat}
-                        invoiceDate={reprintOrder.invoiceDate || ''}
-                        modeOfPayment={reprintOrder.paymentMethod || 'Cash'}
                         L={L}
                     />
                 ) : (
@@ -1861,7 +1850,7 @@ export default function POSPage() {
                                                             value={toMonthYear(rowMeta[item.id]?.expDate ?? (item.expiryDate || ''))}
                                                             onChange={e => setRowMeta(m => ({ ...m, [item.id]: { ...m[item.id], expDate: fromMonthYear(e.target.value) } }))} />
                                                     </td>
-                                                    <td style={{ border: '1px solid #e8e8e8', padding: '3px 2px', textAlign: 'center', fontSize: '0.72rem', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{item.unit || item.baseUnit}</td>
+                                                    <td style={{ border: '1px solid #e8e8e8', padding: '3px 2px', textAlign: 'center', fontSize: '0.72rem', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{item.unitSize && item.unitSize > 0 ? `${item.unitSize} ${item.unit || item.baseUnit || ''}`.trim() : (item.unit || item.baseUnit)}</td>
                                                     <td style={{ border: '1px solid #e8e8e8', padding: '1px 2px' }}>
                                                         <input type="number" min="0" className="pinv-input" style={{ textAlign: 'center', fontWeight: 700, fontSize: '0.78rem' }} value={item.cartQuantity}
                                                             ref={el => { qtyRefs.current[item.id] = el; }}
@@ -2223,7 +2212,7 @@ export default function POSPage() {
                                                         onChange={e => setRowMeta(m => ({ ...m, [item.id]: { ...m[item.id], batchNo: e.target.value } }))} /></td>
                                                     <td><input type="text" className="pinv-input" style={{ textAlign: 'center', fontSize: '0.72rem', width: '100%' }} placeholder="MM/YY" value={toMonthYear(rowMeta[item.id]?.expDate ?? (item.expiryDate || ''))}
                                                         onChange={e => setRowMeta(m => ({ ...m, [item.id]: { ...m[item.id], expDate: fromMonthYear(e.target.value) } }))} /></td>
-                                                    <td style={{ textAlign: 'center' }}>{item.unit || item.baseUnit}</td>
+                                                    <td style={{ textAlign: 'center' }}>{item.unitSize && item.unitSize > 0 ? `${item.unitSize} ${item.unit || item.baseUnit || ''}`.trim() : (item.unit || item.baseUnit)}</td>
                                                     <td style={{ textAlign: 'center', fontWeight: 600 }}><input type="number" min="0" className="pinv-input" style={{ textAlign: 'center', fontWeight: 600 }} value={item.cartQuantity}
                                                         ref={el => { qtyRefs.current[item.id] = el; }}
                                                         onChange={e => setQty(item.id, Number(e.target.value))}

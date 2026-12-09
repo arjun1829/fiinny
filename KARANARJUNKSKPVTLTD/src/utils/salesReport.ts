@@ -54,6 +54,8 @@ export interface RawSalesOrder {
     paymentStatus?: string;
     paymentMethod?: string;
     modeOfPayment?: string;
+    // Additive sum of all completed return amounts against this bill.
+    returnTotal?: number;
 }
 
 export interface SalesBillRow {

@@ -18,10 +18,15 @@ import {
   getStoreGeography,
   storeUrlPath,
 } from "./lib/seo/stores-server";
+import {
+  localizedProductPath,
+  productLanguageAlternates,
+  translatedLanguagesFor,
+} from "./lib/seo/i18n/product-translations";
 import { HELP_SECTIONS } from "./views/helpContent";
 import { TERMS_VERSION } from "./lib/legal-constants";
 
-// Canonical public origin (kept in sync with app/layout.tsx and app/robots.ts).
+// Canonical public origin (kept in sync with app/layout.tsx and public/robots.txt).
 const SITE_URL =
   process.env.NEXT_PUBLIC_SITE_URL?.replace(/\/$/, "") || "https://krishidukan.com";
 
@@ -89,6 +94,7 @@ function staticEntries(newest: {
     // edits the code, which this file cannot see, and guessing would put us
     // back where we started.
     { url: `${SITE_URL}/`, changeFrequency: "daily", priority: 1.0 },
+    { url: `${SITE_URL}/catalog`, changeFrequency: "monthly", priority: 0.7 },
     { url: `${SITE_URL}/sell`, changeFrequency: "monthly", priority: 0.9 },
     // The index pages are their listings, so they are as fresh as the freshest
     // thing listed on them.
@@ -134,12 +140,38 @@ function categoryEntries(): MetadataRoute.Sitemap {
 // ─── Product entries (dynamic, safe-fallback) ───────────────────────────────
 async function productEntries(): Promise<MetadataRoute.Sitemap> {
   const products = await getAllListableProductsForSitemap();
-  return products.map((p) => ({
-    url: `${SITE_URL}/products/${buildProductSlug(p.name, p.id)}`,
-    lastModified: toDate(p.updatedAt),
-    changeFrequency: "weekly" as const,
-    priority: 0.8,
-  }));
+  return products.flatMap((p) => {
+    const slug = buildProductSlug(p.name, p.id);
+    const lastModified = toDate(p.updatedAt);
+    // The English page plus one entry per Indian-language version, each
+    // carrying the same hreflang set (xhtml:link), which is how Google learns
+    // they are translations of one another. Products with no translation get
+    // no alternates block at all.
+    const languages = productLanguageAlternates(p.id, slug);
+    const alternates = Object.keys(languages).length
+      ? { alternates: { languages: absolute(languages) } }
+      : {};
+    return [
+      {
+        url: `${SITE_URL}/products/${slug}`,
+        lastModified,
+        changeFrequency: "weekly" as const,
+        priority: 0.8,
+        ...alternates,
+      },
+      ...translatedLanguagesFor(p.id).map((lang) => ({
+        url: `${SITE_URL}${localizedProductPath(lang.code, slug)}`,
+        lastModified,
+        changeFrequency: "weekly" as const,
+        priority: 0.7,
+        ...alternates,
+      })),
+    ];
+  });
+}
+
+function absolute(paths: Record<string, string>): Record<string, string> {
+  return Object.fromEntries(Object.entries(paths).map(([k, v]) => [k, `${SITE_URL}${v}`]));
 }
 
 // ─── Brand entries (dynamic, safe-fallback) ─────────────────────────────────

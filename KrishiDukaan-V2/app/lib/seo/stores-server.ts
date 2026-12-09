@@ -32,6 +32,7 @@ import {
 } from "firebase/firestore/lite";
 import { getClientDb } from "../firebase-client-server";
 import { STORE_DIRECTORY, sourcesFromDirectory } from "../store-directory";
+import { staleWhileErrorCache } from "./stale-cache";
 import { buildProductSlug, filterServableProductIds } from "./products-server";
 
 export interface SeoStore {
@@ -61,6 +62,13 @@ export interface StoreProduct {
   image: string;
   price: number;
   slug: string;
+  /**
+   * This shop's OWN product doc id (the copy scanned, not the canonical id).
+   * The retailer brand page links to the marketplace product view by this id so
+   * it opens scoped to this shop as the seller; the public /stores/* SEO pages
+   * ignore it and keep linking to the canonical product page via `slug`.
+   */
+  listingId?: string;
 }
 
 function str(v: unknown, fallback = ""): string {
@@ -236,7 +244,23 @@ function readGeo(data: Record<string, unknown>) {
   };
 }
 
-let _cache: SeoStore[] | null = null;
+/**
+ * How long one server instance trusts its store list before reading again.
+ *
+ * WHY THERE IS AN EXPIRY AT ALL
+ * -----------------------------
+ * This used to be a module-level array that was filled once and never
+ * refreshed, and a failed read returned []. Both turned into cached 404s:
+ *  - A shop added after an instance started was invisible to that instance for
+ *    its whole life, so its new town page rendered notFound(). The CDN and the
+ *    ISR cache then kept that 404 even though the sitemap (rendered elsewhere)
+ *    listed the URL. /stores/maharashtra/pandharwadi was stuck like this.
+ *  - One failed Firestore read made EVERY state/city/store page notFound() at
+ *    once, and each of those 404s was cached for an hour.
+ * Instances used to restart several times an hour (the SSR OOM), which hid the
+ * first problem. Since next-prepare-once.js they live for hours.
+ */
+const STORES_TTL_MS = 10 * 60 * 1000;
 
 /**
  * Every seller that can legitimately have a public page.
@@ -245,9 +269,26 @@ let _cache: SeoStore[] | null = null;
  * state. Generating a city page for a district where no real retailer trades is
  * a doorway page — it risks a manual action and helps nobody. No location, no
  * page.
+ *
+ * NEVER returns [] because a read failed. If the read fails it falls back to
+ * the last good list. With no good list yet it THROWS. A thrown render gives a
+ * 5xx that is not cached (and ISR keeps serving the previous good page). An
+ * empty list would give notFound(), which is cached. Callers that must not
+ * fail (the sitemap) catch it themselves.
+ *
+ * A failed read is not rare: sourcesFromDirectory throws whenever the Cloud
+ * Function is mid-rebuild of storeDirectory (chunks with mixed buildIds).
  */
-export async function getAllStores(): Promise<SeoStore[]> {
-  if (_cache) return _cache;
+export const getAllStores: () => Promise<SeoStore[]> = staleWhileErrorCache(
+  loadAllStores,
+  STORES_TTL_MS,
+  {
+    onStaleServe: (err) =>
+      console.warn("[stores-server] store refresh failed; serving last good list:", err),
+  },
+);
+
+async function loadAllStores(): Promise<SeoStore[]> {
   try {
     const db = getClientDb();
     // The four source collections, from the 1–2 storeDirectory docs Cloud
@@ -358,7 +399,7 @@ export async function getAllStores(): Promise<SeoStore[]> {
       }
     }
 
-    _cache = Array.from(byKey.values())
+    return Array.from(byKey.values())
       // The hard constraint: no real location, no page. The slug checks are not
       // redundant with the truthiness checks — a value in a script slugifyGeo
       // strips (Devanagari, say) is truthy but slugs to "", which would emit a
@@ -376,11 +417,9 @@ export async function getAllStores(): Promise<SeoStore[]> {
         updatedAtMs: s.updatedAtMs,
       }))
       .sort((a, b) => a.name.localeCompare(b.name));
-
-    return _cache;
   } catch (err) {
     console.warn("[stores-server] getAllStores failed:", err);
-    return [];
+    throw err;
   }
 }
 
@@ -481,6 +520,41 @@ export async function storePathForPhone(phone: string): Promise<string | null> {
     !!v && /^\+?\d{10,13}$/.test(v) && v.replace(/\D/g, "").slice(-10) === ten;
   const store = (await getAllStores()).find((s) => same(s.phone) || same(s.id));
   return store ? storeUrlPath(store) : null;
+}
+
+/**
+ * The store pages of the shops behind these phones (a product card's sellers),
+ * in the order given, at most `max`. Shops without a page are skipped. [] on
+ * failure: a product page must render without its "sold at" list.
+ */
+export async function getStoresForPhones(
+  phones: string[],
+  max = 12,
+): Promise<{ name: string; city: string; path: string }[]> {
+  try {
+    const byTen = new Map<string, SeoStore>();
+    for (const s of await getAllStores()) {
+      for (const v of [s.phone, s.id]) {
+        if (v && /^\+?\d{10,13}$/.test(v)) {
+          const ten = v.replace(/\D/g, "").slice(-10);
+          if (!byTen.has(ten)) byTen.set(ten, s);
+        }
+      }
+    }
+    const out: { name: string; city: string; path: string }[] = [];
+    const seen = new Set<string>();
+    for (const phone of phones) {
+      const store = byTen.get(phone.replace(/\D/g, "").slice(-10));
+      if (!store || seen.has(store.id)) continue;
+      seen.add(store.id);
+      out.push({ name: store.name, city: store.city, path: storeUrlPath(store) });
+      if (out.length >= max) break;
+    }
+    return out;
+  } catch (err) {
+    console.warn("[stores-server] getStoresForPhones failed:", err);
+    return [];
+  }
 }
 
 export interface ResolvedStore {

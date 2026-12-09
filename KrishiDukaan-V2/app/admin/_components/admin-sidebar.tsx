@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
-import {  Box, LayoutDashboard, Layers, Users, X, Mail, MessageSquare, Building2, BarChart3, CreditCard, BookOpen, Tag, Package, MessageCircle, Video, UserCog, ShoppingCart, IndianRupee, Banknote, ReceiptText, ShieldAlert, Contact, GalleryHorizontal, Link2, Search, ChevronDown, Smartphone, Info, SearchCheck , HeadphonesIcon, HelpCircle  } from "lucide-react";
+import {  Box, LayoutDashboard, Layers, Users, X, Mail, MessageSquare, Building2, BarChart3, CreditCard, BookOpen, Tag, Package, MessageCircle, Video, UserCog, ShoppingCart, IndianRupee, Banknote, ReceiptText, ShieldAlert, Contact, GalleryHorizontal, Link2, Search, ChevronDown, Smartphone, Info, SearchCheck , HeadphonesIcon, HelpCircle, PhoneCall, Truck, ClipboardList  } from "lucide-react";
 import { collection, limit, onSnapshot, query, where } from "firebase/firestore";
 import { cn } from "../../dashboard/_lib/cn";
 import { db } from "../../firebase";
@@ -30,6 +30,7 @@ const navGroups: NavGroup[] = [
     label: "Orders & money",
     items: [
       { href: "/admin/orders", label: "Orders", icon: ShoppingCart, sections: ["orders"] },
+      { href: "/admin/courier", label: "Courier delivery", icon: Truck, sections: ["orders"], keywords: "delhivery shiprocket shipping automation" },
       { href: "/admin/payments", label: "Customer payments", icon: ReceiptText, sections: ["payments"], keywords: "razorpay failed attempts" },
       {
         href: "/admin/payouts",
@@ -51,6 +52,7 @@ const navGroups: NavGroup[] = [
     items: [
       { href: "/admin/users", label: "Users & roles", icon: Users, sections: ["users"], keywords: "sellers retailers manufacturers farmers" },
       { href: "/admin/sales-team", label: "Sales team", icon: Contact, sections: ["salesTeam"], keywords: "dealers visits" },
+      { href: "/admin/enquiries", label: "Enquiries", icon: PhoneCall, sections: ["enquiries"], keywords: "inquiries abandoned failed payment leads follow up customers lost sales" },
       { href: "/admin/messages", label: "Messages", icon: MessageSquare, sections: ["messages"], keywords: "contact" },
       { href: "/admin/support", label: "Support inbox", icon: HeadphonesIcon, sections: ["support"], keywords: "chat help user messages" },
       { href: "/admin/whatsapp", label: "WhatsApp", icon: MessageCircle, sections: ["whatsapp"], keywords: "inbox templates" },
@@ -62,6 +64,7 @@ const navGroups: NavGroup[] = [
     items: [
       { href: "/admin/products", label: "Products", icon: Box, sections: ["products"] },
       { href: "/admin/product-identity", label: "Product identity", icon: Link2, sections: ["products"], keywords: "duplicates link canonical merge same product" },
+      { href: "/admin/page-content", label: "Product page content", icon: BookOpen, sections: ["products"], keywords: "seo description faq photos google" },
       { href: "/admin/inventory", label: "Inventory", icon: Package, sections: ["inventory"], keywords: "stock" },
       { href: "/admin/companies", label: "Company pages", icon: Building2, sections: ["companies"], keywords: "brands manufacturers" },
       { href: "/admin/hubs", label: "Hubs", icon: Layers, sections: ["hubs"] },
@@ -87,7 +90,9 @@ const navGroups: NavGroup[] = [
     items: [
       { href: "/admin/analytics", label: "Analytics", icon: BarChart3, sections: ["analytics"], keywords: "gmv revenue charts" },
       { href: "/admin/search-insights", label: "Search insights", icon: SearchCheck, sections: ["analytics"], keywords: "searches keywords demand categories" },
+      { href: "/admin/search-links", label: "Search links", icon: Link2, sections: ["analytics"], keywords: "search synonyms aliases spellings link products no results" },
       { href: "/admin/reports", label: "Reports", icon: Mail, sections: ["reports"], keywords: "export email" },
+      { href: "/admin/audit-log", label: "Audit Log", icon: ClipboardList, sections: ["auditLog"], keywords: "audit trail history changes exports sales team" },
     ],
   },
 ];

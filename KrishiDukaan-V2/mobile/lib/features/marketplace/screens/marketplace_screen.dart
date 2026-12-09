@@ -13,17 +13,22 @@ import '../../../core/utils/store_focus_route.dart';
 import '../../../core/widgets/app_top_bar.dart';
 import '../../../core/widgets/empty_state.dart';
 import '../../../core/widgets/error_view.dart';
+import '../../../core/widgets/deliver_to_chip.dart';
 import '../../../core/widgets/product_card.dart';
 import '../../../core/widgets/shimmer_product_card.dart';
 import '../data/quick_buy.dart';
 import '../providers/marketplace_provider.dart';
 
+// Chip value === canonical category name, so filtering (which compares
+// case-insensitively against a product's stored `category`) matches reliably.
+// 'Bio Pesticides' was a typo for 'Bio-Stimulants' and matched no product.
+// Order mirrors the web Market filters.
 const _categories = [
-  'Pesticides',
   'Fertilizers',
+  'Pesticides',
   'Herbicides',
-  'Bio Pesticides',
-  'Sprayers',
+  'Insecticides',
+  'Bio-Stimulants',
   'Seeds',
   'Tools',
 ];
@@ -554,6 +559,8 @@ class _MarketplaceScreenState extends ConsumerState<MarketplaceScreen> {
               scrollDirection: Axis.horizontal,
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
               children: [
+                // Prices delivered to this pincode, with dates.
+                const DeliverToChip(),
                 _DistanceFilterChip(
                   maxDistanceKm: state.maxDistanceKm,
                   onChanged: (km) =>
@@ -657,6 +664,9 @@ class _MarketplaceScreenState extends ConsumerState<MarketplaceScreen> {
         return ProductCard(
           product: product,
           onTap: () => context.push('/product/${product.id}'),
+          onAddToCart: canQuickBuy(product)
+              ? () => quickAddToCart(context, ref, product)
+              : null,
           onBuyNow: canQuickBuy(product)
               ? () => quickBuyNow(context, ref, product)
               : null,

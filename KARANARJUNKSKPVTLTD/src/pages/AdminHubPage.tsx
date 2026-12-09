@@ -1,7 +1,8 @@
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import {
     UserCog, Shield, TrendingUp, Target, Lock, Users,
     Palette, Store, Factory, Layers, Database, KeyRound,
+    PanelLeftClose, PanelLeftOpen,
 } from 'lucide-react';
 import { useHashTab } from '../hooks/useHashTab';
 import { useAuth } from '../contexts/AuthContext';
@@ -44,7 +45,7 @@ const ADMIN_TABS: AdminTab[] = [
     { id: 'data-security',     label: 'Data Security',     icon: <Lock size={16} />,        requireRole: ['admin'],            appScreen: 'admin',             Comp: DataSecurityPage },
     { id: 'feature-permissions', label: 'Feature Permissions', icon: <KeyRound size={16} />,  requireRole: ['admin'],            appScreen: 'admin',             Comp: SuperAdminPermissionsPage },
     { id: 'manage-retailers',  label: 'Manage Retailers',  icon: <Users size={16} />,       requireRole: ['admin', 'analyst'], appScreen: 'manage_retailers',  Comp: ManageRetailersPage },
-    { id: 'invoice-branding',  label: 'Invoice Branding',  icon: <Palette size={16} />,     requireRole: ['admin', 'analyst'], appScreen: 'invoice_settings',  Comp: InvoiceSettingsPage },
+    { id: 'invoice-branding',  label: 'Invoice Settings',  icon: <Palette size={16} />,     requireRole: ['admin', 'analyst'], appScreen: 'invoice_settings',  Comp: InvoiceSettingsPage },
     { id: 'manage-store',      label: 'Manage Store',      icon: <Store size={16} />,       requireRole: ['admin', 'analyst'], appScreen: 'manage_store',      Comp: AdminStoreProductsPage },
     { id: 'manufacturers',     label: 'Manufacturers',     icon: <Factory size={16} />,     requireRole: ['admin', 'analyst'], appScreen: 'manufacturers',     Comp: ManufacturersPage },
     { id: 'invoice-templates', label: 'Invoice Templates', icon: <Layers size={16} />,      requireRole: ['admin', 'analyst'], appScreen: 'invoice_templates', Comp: InvoiceTemplateBuilderPage },
@@ -57,6 +58,10 @@ const VALID_TABS: readonly string[] = ADMIN_TABS.map(t => t.id);
 
 export default function AdminHubPage() {
     const { userRole, permissions, hasPlanScreen } = useAuth();
+
+    // Collapsible sections drawer — lets a sub-page (e.g. the invoice preview)
+    // reclaim the drawer's width while keeping icon navigation accessible.
+    const [drawerCollapsed, setDrawerCollapsed] = useState(false);
 
     // Per-tab permission check — uses requireRole + appScreen from each tab definition,
     // exactly matching the gate those sub-pages had when they were standalone routes.
@@ -112,24 +117,50 @@ export default function AdminHubPage() {
                     gap: '0.15rem',
                     border: '1px solid var(--surface-border)',
                     borderRadius: '12px',
-                    padding: '0.6rem',
-                    width: '220px',
+                    padding: drawerCollapsed ? '0.6rem 0.4rem' : '0.6rem',
+                    width: drawerCollapsed ? '52px' : '220px',
                     flexShrink: 0,
                     maxHeight: 'calc(100vh - 2rem)',
                     overflowY: 'auto',
+                    transition: 'width 0.18s ease, padding 0.18s ease',
                 }}
             >
+                {/* Collapse / expand control */}
+                <button
+                    onClick={() => setDrawerCollapsed(c => !c)}
+                    title={drawerCollapsed ? 'Expand sections' : 'Collapse sections'}
+                    aria-label={drawerCollapsed ? 'Expand admin sections' : 'Collapse admin sections'}
+                    aria-expanded={!drawerCollapsed}
+                    style={{
+                        display: 'flex', alignItems: 'center',
+                        justifyContent: drawerCollapsed ? 'center' : 'space-between',
+                        gap: '0.5rem', width: '100%', flexShrink: 0,
+                        padding: drawerCollapsed ? '0.5rem 0' : '0.4rem 0.6rem',
+                        marginBottom: '0.4rem', background: 'transparent', border: 'none',
+                        borderRadius: '8px', cursor: 'pointer', fontFamily: 'inherit',
+                        fontSize: '0.72rem', fontWeight: 700, letterSpacing: '0.04em',
+                        textTransform: 'uppercase', color: 'var(--text-tertiary)',
+                    }}
+                >
+                    {drawerCollapsed
+                        ? <PanelLeftOpen size={18} />
+                        : <><span>Sections</span><PanelLeftClose size={16} /></>}
+                </button>
+
                 {visibleTabs.map(tab => {
                     const isActive = activeTab === tab.id;
                     return (
                         <button
                             key={tab.id}
                             onClick={() => setActiveTab(tab.id)}
+                            title={drawerCollapsed ? tab.label : undefined}
+                            aria-label={tab.label}
                             style={{
                                 display: 'flex',
                                 alignItems: 'center',
+                                justifyContent: drawerCollapsed ? 'center' : 'flex-start',
                                 gap: '0.6rem',
-                                padding: '0.65rem 0.85rem',
+                                padding: drawerCollapsed ? '0.65rem 0' : '0.65rem 0.85rem',
                                 background: isActive ? 'var(--surface-raised)' : 'transparent',
                                 border: 'none',
                                 borderLeft: isActive ? '2px solid var(--primary-light)' : '2px solid transparent',
@@ -149,7 +180,7 @@ export default function AdminHubPage() {
                             onMouseLeave={e => { if (!isActive) (e.currentTarget as HTMLButtonElement).style.color = 'var(--text-tertiary)'; }}
                         >
                             <span style={{ opacity: isActive ? 1 : 0.6, display: 'flex', flexShrink: 0 }}>{tab.icon}</span>
-                            {tab.label}
+                            {!drawerCollapsed && tab.label}
                         </button>
                     );
                 })}

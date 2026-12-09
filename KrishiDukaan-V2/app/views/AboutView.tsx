@@ -3,26 +3,28 @@ import Link from 'next/link';
 import { ICONS } from '../constants';
 import { motion } from 'framer-motion';
 import { useI18n } from '../i18n/I18nContext';
-import { fetchAboutContent, sendSupportMessage } from '../firebase';
+import { fetchAboutContent } from '../firebase';
 import type { AboutPageContent } from '../firebase';
 import { AboutPartnersSection, AboutPresenceSection } from '../components/AboutNetworkSections';
 import { PLAY_STORE_URL, APP_STORE_URL, androidLive, iosLive } from '../lib/store-links';
 import { COMPANY } from '../lib/legal-constants';
 import { LogIn, HeadphonesIcon } from 'lucide-react';
+import { BookOpen, ArrowUpRight, Share2 } from 'lucide-react';
+import { CatalogShareButton } from '../catalog/_components/catalog-actions';
+import SupportInboxSection from './SupportInboxSection';
 
 interface Props {
   user?: any | null;
   userName?: string;
   userEmail?: string;
   onNavigate?: (view: string) => void;
+  /** Sends the visitor to login and returns them to this page (for the
+   *  auth-gated Support Inbox below). */
+  onRequireLogin?: () => void;
 }
 
-export default function AboutView({ user, userName, userEmail, onNavigate }: Props) {
+export default function AboutView({ user, userName, userEmail, onNavigate, onRequireLogin }: Props) {
   const { t } = useI18n();
-  const [name, setName] = useState('');
-  const [message, setMessage] = useState('');
-  const [status, setStatus] = useState<'idle' | 'sending' | 'success' | 'error'>('idle');
-  const [errorMessage, setErrorMessage] = useState('');
   // Admin > About page (siteContent/about). Optional enhancement: both
   // blocks stay hidden until it loads, and if it fails the page is unchanged.
   const [content, setContent] = useState<AboutPageContent | null>(null);
@@ -35,40 +37,11 @@ export default function AboutView({ user, userName, userEmail, onNavigate }: Pro
     return () => { cancelled = true; };
   }, []);
 
-  // Pre-fill name from profile when user loads
-  useEffect(() => {
-    if (userName) setName(userName);
-  }, [userName]);
-
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!user) return;
-    if (!name.trim() || !message.trim()) {
-      setStatus('error');
-      setErrorMessage('Please fill in all fields.');
-      return;
-    }
-    setStatus('sending');
-    setErrorMessage('');
-    try {
-      await sendSupportMessage(user.uid, user.uid, 'user', message, {
-        userName: name.trim(),
-        userEmail: userEmail || undefined,
-      });
-      setStatus('success');
-      setMessage('');
-    } catch (error) {
-      console.error('[about] sendSupportMessage error:', error);
-      setStatus('error');
-      setErrorMessage(error instanceof Error ? error.message : 'Something went wrong.');
-    }
-  };
-
   const stats = [
-    { value: '2,800+', label: t('aboutStatUsers') },
-    { value: '275+', label: t('aboutStatRetailers') },
+    { value: '4,600+', label: t('aboutStatUsers') },
+    { value: '770+', label: t('aboutStatRetailers') },
     { value: '35+', label: t('aboutStatManufacturers') },
-    { value: '145+', label: t('aboutStatProducts') }
+    { value: '200+', label: t('aboutStatProducts') }
   ];
 
   const values = [
@@ -256,6 +229,55 @@ export default function AboutView({ user, userName, userEmail, onNavigate }: Pro
         </div>
       </section>
 
+      {/* Shareable field catalog for sales conversations and printable handouts. */}
+      <section className="bg-[#f2f6ef] border-y border-[#d7e5d8] py-16">
+        <div className="mx-auto grid max-w-7xl items-center gap-10 px-4 md:grid-cols-[1.1fr_0.9fr] md:px-10">
+          <div>
+            <span className="inline-flex items-center gap-2 text-xs font-black uppercase tracking-[0.18em] text-primary">
+              <BookOpen className="h-4 w-4" /> {t('aboutCatalogLabel')}
+            </span>
+            <h2 className="mt-4 max-w-xl text-3xl font-black leading-tight tracking-tight text-on-surface md:text-4xl">
+              {t('aboutCatalogTitle')}
+            </h2>
+            <p className="mt-4 max-w-xl text-base leading-relaxed text-on-surface-variant">
+              {t('aboutCatalogDescription')}
+            </p>
+            <div className="mt-7 flex flex-wrap gap-3">
+              <Link href="/catalog" className="inline-flex items-center gap-2 rounded-xl bg-primary px-5 py-3 text-sm font-bold text-white transition-colors hover:bg-primary/90">
+                {t('aboutCatalogView')} <ArrowUpRight className="h-4 w-4" />
+              </Link>
+              <CatalogShareButton label={t('aboutCatalogShare')} copiedLabel={t('aboutCatalogCopied')} className="inline-flex items-center gap-2 rounded-xl border border-primary/25 bg-white px-5 py-3 text-sm font-bold text-primary transition-colors hover:bg-primary/5" />
+            </div>
+            <p className="mt-3 text-xs text-on-surface-variant">{t('aboutCatalogPrint')}</p>
+          </div>
+          <div className="rounded-[28px] border border-[#cbdccf] bg-white p-6 shadow-[0_18px_50px_rgba(15,57,27,0.10)] md:p-8">
+            <div className="mb-5 flex items-center justify-between border-b border-[#e2ebe2] pb-4">
+              <span className="text-xl font-black tracking-tight text-primary">Krishi<span className="text-amber-600">Dukan</span></span>
+              <span className="rounded-full bg-[#e8f2e8] px-3 py-1 text-[10px] font-black uppercase tracking-wider text-primary">{t('aboutCatalogGuide')}</span>
+            </div>
+            <div className="mb-5 overflow-hidden rounded-2xl border border-[#e2ebe2] bg-[#f3f6ed]">
+              <img src="/images/catalog/marketplace-preview.webp" alt="KrishiDukan marketplace app preview" className="h-40 w-full object-cover" />
+            </div>
+            <div className="space-y-4">
+              {[
+                ['01', t('aboutCatalogFarmers'), t('aboutCatalogFarmersDesc')],
+                ['02', t('aboutCatalogBusinesses'), t('aboutCatalogBusinessesDesc')],
+                ['03', t('aboutCatalogStart'), t('aboutCatalogStartDesc')],
+                ['04', t('aboutCatalogInfluencers'), t('aboutCatalogInfluencersDesc')],
+              ].map(([number, title, description]) => (
+                <div className="flex gap-4" key={number}>
+                  <span className="font-black text-amber-600">{number}</span>
+                  <div><h3 className="font-bold text-on-surface">{title}</h3><p className="text-sm text-on-surface-variant">{description}</p></div>
+                </div>
+              ))}
+            </div>
+            <div className="mt-6 flex items-center justify-between rounded-xl bg-primary px-4 py-3 text-xs font-bold text-white">
+              krishidukan.com/catalog <Share2 className="h-4 w-4" />
+            </div>
+          </div>
+        </div>
+      </section>
+
       {/* Contact */}
       <section className="bg-primary py-16">
         <div className="px-4 md:px-10 max-w-7xl mx-auto w-full">
@@ -312,107 +334,15 @@ export default function AboutView({ user, userName, userEmail, onNavigate }: Pro
               </div>
             </div>
 
-            {/* Message form — auth-gated */}
-            <div className="bg-white rounded-3xl p-8 shadow-2xl">
-              <h3 className="text-xl font-bold text-on-surface mb-2">{t('aboutContactFormTitle')}</h3>
-
-              {!user ? (
-                /* Unauthenticated state */
-                <div className="flex flex-col items-center gap-5 py-6 text-center">
-                  <div className="rounded-full bg-primary/5 p-4">
-                    <HeadphonesIcon className="h-8 w-8 text-primary/60" />
-                  </div>
-                  <div>
-                    <p className="font-semibold text-on-surface mb-1">Log in to contact support</p>
-                    <p className="text-sm text-on-surface-variant">
-                      Please sign in to send a message. Your conversation will be saved so you can follow up anytime.
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => onNavigate?.('login')}
-                    className="flex items-center gap-2 bg-primary text-white font-bold px-6 py-3 rounded-xl hover:bg-primary/90 transition-colors"
-                  >
-                    <LogIn className="w-4 h-4" /> Log in to continue
-                  </button>
-                </div>
-              ) : status === 'success' ? (
-                /* Success state */
-                <div className="flex flex-col items-center gap-4 py-6 text-center">
-                  <div className="rounded-full bg-emerald-50 p-4">
-                    <ICONS.Trust className="h-8 w-8 text-emerald-600" />
-                  </div>
-                  <div>
-                    <p className="font-bold text-emerald-700 mb-1">Message sent successfully!</p>
-                    <p className="text-sm text-on-surface-variant">
-                      You can continue the conversation from your Profile → Support Inbox.
-                    </p>
-                  </div>
-                  <div className="flex gap-3">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setStatus('idle');
-                        setMessage('');
-                      }}
-                      className="text-sm font-semibold text-on-surface-variant border border-outline-variant px-4 py-2 rounded-xl hover:bg-surface-container transition-colors"
-                    >
-                      Send another
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => onNavigate?.('support')}
-                      className="text-sm font-bold text-white bg-primary px-4 py-2 rounded-xl hover:bg-primary/90 transition-colors flex items-center gap-1.5"
-                    >
-                      <HeadphonesIcon className="w-3.5 h-3.5" /> Open Support Inbox
-                    </button>
-                  </div>
-                </div>
-              ) : (
-                /* Authenticated form */
-                <form onSubmit={handleSubmit} className="flex flex-col gap-4 mt-4">
-                  <div>
-                    <label className="block text-xs font-semibold text-on-surface-variant mb-1">Your name</label>
-                    <input
-                      type="text"
-                      required
-                      disabled={status === 'sending'}
-                      placeholder="Your name"
-                      value={name}
-                      onChange={(e) => setName(e.target.value)}
-                      className="w-full px-4 py-3 rounded-xl bg-surface-container-low border border-outline-variant text-sm focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary disabled:opacity-50"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-semibold text-on-surface-variant mb-1">Message</label>
-                    <textarea
-                      required
-                      disabled={status === 'sending'}
-                      placeholder={t('aboutContactMessagePlaceholder')}
-                      rows={4}
-                      value={message}
-                      onChange={(e) => setMessage(e.target.value)}
-                      className="w-full px-4 py-3 rounded-xl bg-surface-container-low border border-outline-variant text-sm focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary resize-none disabled:opacity-50"
-                    />
-                  </div>
-
-                  {status === 'error' && (
-                    <div className="text-sm font-medium text-red-600 bg-red-50 border border-red-100 rounded-xl p-3">
-                      {errorMessage || t('aboutContactError')}
-                    </div>
-                  )}
-
-                  <button
-                    type="submit"
-                    disabled={status === 'sending'}
-                    className="w-full bg-primary text-white font-bold py-3 rounded-xl hover:bg-primary/90 transition-colors flex items-center justify-center gap-2 disabled:opacity-50 cursor-pointer"
-                  >
-                    <ICONS.ArrowRight className="w-4 h-4" />
-                    {status === 'sending' ? t('aboutContactSending') : t('aboutContactSendLabel')}
-                  </button>
-                </form>
-              )}
-            </div>
+            {/* Support Inbox — auth-gated. Replaces the old one-off message
+                form with the same inbox used by Profile → Support, so the
+                conversation lives in one place. */}
+            <SupportInboxSection
+              user={user}
+              userName={userName}
+              userEmail={userEmail}
+              onRequireLogin={() => (onRequireLogin ? onRequireLogin() : onNavigate?.('login'))}
+            />
           </div>
         </div>
       </section>

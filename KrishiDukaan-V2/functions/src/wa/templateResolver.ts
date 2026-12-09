@@ -13,7 +13,12 @@ export function resolveTemplateLanguage(template: WaTemplate): string {
     case "navratri_offer_free":
     case "navratri_offer_paid":
     case "order_tracking_link":
+    case "enquiry_hindi":
       return "hi";
+    case "yearly_offer_past_subscribers":
+    case "first_offer_never_subscribed":
+      // Marketing campaign templates — approved in Meta under English.
+      return "en";
     default:
       return "mr";
   }
@@ -70,13 +75,16 @@ export function resolveTemplateComponents(
       // Static Orders Dashboard URL button in the template — no button component needed.
       return [body(p("shopName") || p("businessName") || "Retailer")];
 
-    case "enquiry_notification":
-      // Sent to every seller offering a product whose checkout was abandoned.
-      // {{1}} = shopName → businessName → "Retailer"
-      // {{2}} = customerName
-      // {{3}} = product (first item, "+N more" when the basket had several)
-      // Static URL button in the template: https://krishidukan.com/dashboard/enquiry
-      // — static, so no button component is sent from here.
+    case "enquiry_hindi":
+      // Hindi (hi) Utility template. Sent to the ONE retailer the customer
+      // selected for a line whose payment failed / checkout was abandoned.
+      // Body (no header, no footer):
+      //   {{1}} = shopName → businessName → "Retailer"  (retailer / store name)
+      //   {{2}} = customerName
+      //   {{3}} = product (first item, "+N more" when the basket had several)
+      // CTA is a static "Visit website" URL button in the approved template
+      // (https://krishidukan.com/dashboard/enquiry) — static, so no button
+      // component is sent from here.
       return [
         body(
           p("shopName") || p("businessName") || "Retailer",
@@ -283,6 +291,48 @@ export function resolveTemplateComponents(
           p("seats"),
         ),
       ];
+
+    case "yearly_offer_past_subscribers":
+    case "first_offer_never_subscribed": {
+      // Admin Marketing campaign (English) — sent in bulk from
+      // /admin/whatsapp/templates. Verified button layout from the approved
+      // Meta templates:
+      //   HEADER  : VIDEO. Preferred source is the uploaded media ID in the
+      //             WA_FIRST90_HEADER_ID secret (same pattern as the navratri /
+      //             reel image headers — declared in wa-dispatch.ts secrets[]).
+      //             Media IDs expire after ~30d unused, so re-upload and reset
+      //             the secret when that happens; an HTTPS link
+      //             (payload.videoUrl → WA_CAMPAIGN_OFFER_VIDEO_URL) is kept as
+      //             a fallback for when the secret is not configured.
+      //   BODY    : exactly ONE variable {{1}} = recipient name.
+      //   BUTTON 0: copy_code — copies the coupon (FIRST90). Needs a component
+      //             with a coupon_code parameter.
+      //   BUTTON 1: static URL (https://krishidukan.com/subscription) — NO URL
+      //             variable, so NO button component is sent for it.
+      // Button index 0 must match the copy-code button's position in Meta; if
+      // Meta returns 132012 the index/layout here is wrong — fix it to match.
+      const headerMediaId = process.env.WA_FIRST90_HEADER_ID;
+      const videoLink = p("videoUrl") || process.env.WA_CAMPAIGN_OFFER_VIDEO_URL || "";
+      const videoParam = headerMediaId
+        ? { type: "video" as const, video: { id: headerMediaId } }
+        : videoLink
+        ? { type: "video" as const, video: { link: videoLink } }
+        : null;
+      if (!videoParam) {
+        throw new Error(
+          "Campaign video header missing — set the WA_FIRST90_HEADER_ID secret " +
+            "(uploaded media ID), or an HTTPS link via settings/waCampaigns.offerVideoUrl " +
+            "(payload.videoUrl) / WA_CAMPAIGN_OFFER_VIDEO_URL.",
+        );
+      }
+      const couponCode = p("couponCode") || "FIRST90";
+      const name = p("name") || p("businessName") || p("shopName") || "दुकानदार";
+      return [
+        { type: "header", parameters: [videoParam] },
+        body(name),
+        { type: "button", sub_type: "copy_code", index: 0, parameters: [{ type: "coupon_code", coupon_code: couponCode }] },
+      ];
+    }
 
     case "generic":
     default:

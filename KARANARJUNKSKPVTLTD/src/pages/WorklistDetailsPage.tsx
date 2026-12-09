@@ -16,7 +16,8 @@ import { useFeaturePermissions } from '../hooks/useFeaturePermissions';
 import { getTenantDoc, getTenantCollection } from '../utils/tenantPath';
 import { useSchema } from '../contexts/SchemaContext';
 import DynamicForm from '../components/DynamicForm';
-import OutstandingInvoice from '../components/OutstandingInvoice';
+import OutstandingInvoice, { type LoadState } from '../components/OutstandingInvoice';
+import { computeRetailerFinancials, isLiveSalesOrder, latestOrderDate, formatOrderDate } from '../utils/retailerFinancials';
 import DatePeriodFilter from '../components/DatePeriodFilter';
 import { SortLabel, ColumnNumFilter, type NumFilter, EMPTY_NUM, matchNum, isNumActive } from '../components/tableFilters';
 import { type FinancialPeriod, getFinancialDateRange } from '../utils/financialPeriod';
@@ -123,9 +124,13 @@ const isOrderLocked = (so: any): boolean =>
 export default function WorklistDetailsPage() {
     const { id } = useParams();
     const navigate = useNavigate();
-    const { userRole, tenantId, currentUser, userName } = useAuth();
+    const { userRole, tenantId, currentUser, userName, linkedId } = useAuth();
     const can = useFeaturePermissions();
-    const isSales = userRole === 'sales';
+    // Sales and retailer portal users share one read-only treatment: they may inspect
+    // every tab but can never create/edit/delete orders, payments or notes. All such
+    // controls below are gated on isViewOnly (plus the existing feature-permission can()).
+    const isRetailer = userRole === 'retailer';
+    const isViewOnly = userRole === 'sales' || isRetailer;
     const { t } = useTranslation();
     const { getSchema: _getSchema } = useSchema(); // kept for schema referencing
 
@@ -141,6 +146,22 @@ export default function WorklistDetailsPage() {
     const [orders, setOrders] = useState<Order[]>([]);
     const [salesOrders, setSalesOrders] = useState<any[]>([]);
     const [payments, setPayments] = useState<Payment[]>([]);
+    // Load state of the two financial listeners, keyed by retailer so a previous
+    // partner's "ready" never carries over to the next one.
+    const [soLoad, setSoLoad] = useState<{ id?: string; state: LoadState }>({ state: 'loading' });
+    const [pmtLoad, setPmtLoad] = useState<{ id?: string; state: LoadState }>({ state: 'loading' });
+    const ordersState: LoadState = soLoad.id === id ? soLoad.state : 'loading';
+    const paymentsState: LoadState = pmtLoad.id === id ? pmtLoad.state : 'loading';
+
+    // Retailer portal users may only ever view their OWN record. If the URL id is not
+    // their linked retailer, bounce to their own profile. Firestore rules already deny
+    // another retailer's data (isPortalUser(... resource retailerId)); this just avoids
+    // landing on a dead, permission-denied screen.
+    useEffect(() => {
+        if (isRetailer && linkedId && id && id !== linkedId) {
+            navigate(`/worklist/${linkedId}`, { replace: true });
+        }
+    }, [isRetailer, linkedId, id, navigate]);
 
 
     // Financial Modal States
@@ -318,8 +339,9 @@ export default function WorklistDetailsPage() {
                 const docs = snap.docs.map(doc => ({ id: doc.id, ...doc.data() } as Payment));
                 docs.sort((a, b) => (b.createdAt?.seconds ?? 0) - (a.createdAt?.seconds ?? 0));
                 setPayments(docs);
+                setPmtLoad({ id, state: 'ready' });
             },
-            (err) => console.error('Payments listener error:', err)
+            (err) => { console.error('Payments listener error:', err); setPmtLoad({ id, state: 'error' }); }
         );
 
         // orderBy removed — composite index not available; sort client-side instead
@@ -358,8 +380,9 @@ export default function WorklistDetailsPage() {
                     return (b.createdAt?.seconds ?? 0) - (a.createdAt?.seconds ?? 0);
                 });
                 setSalesOrders(docs);
+                setSoLoad({ id, state: 'ready' });
             },
-            (err) => console.error('SalesOrders listener error:', err)
+            (err) => { console.error('SalesOrders listener error:', err); setSoLoad({ id, state: 'error' }); }
         );
 
         return () => {
@@ -488,7 +511,7 @@ export default function WorklistDetailsPage() {
 
             generateRetailerStatement({
                 retailer,
-                salesOrders,
+                salesOrders: salesOrders.filter(isLiveSalesOrder),
                 payments,
                 branding: {
                     businessName: brd.businessName || 'Business',
@@ -1098,15 +1121,28 @@ export default function WorklistDetailsPage() {
     };
     const availablePayments = payments.filter(p => getEffectiveUnallocated(p) > 0);
 
-    // Derived financials
-    // Total Sales = sum of all B2B sales order amounts
+    // Derived financials — shared by the summary cards, Partner Analytics and Overview.
+    // Total Sales = sum of live (not deleted, not cancelled) sales order amounts
     // Amount Paid = sum of ALL received payments (linked or unlinked)
     // Outstanding  = Total Sales − Amount Paid
-    const computedTotalSales = salesOrders.reduce((s: number, so: any) =>
-        s + Number(so.grandTotal ?? so.netAmount ?? so.totalAmount ?? 0), 0);
-    const computedTotalPaid = payments.reduce((s: number, p: Payment) =>
-        s + Number(p.amount ?? 0), 0);
-    const computedOutstanding = Math.max(0, computedTotalSales - computedTotalPaid);
+    const {
+        liveOrders: liveSalesOrders,
+        totalSales: computedTotalSales,
+        totalPaid: computedTotalPaid,
+        outstanding: computedOutstanding,
+        averageOrderValue,
+    } = computeRetailerFinancials<any>(salesOrders, payments);
+    const lastOrderOn = latestOrderDate(liveSalesOrders);
+    const legacyUnpaidOrders = orders.filter(o => o.paymentStatus === 'Unpaid');
+    const legacyUnpaid = {
+        count: legacyUnpaidOrders.length,
+        amount: legacyUnpaidOrders.reduce((s, o) => s + (Number(o.amount) || 0), 0),
+    };
+    /** An Overview figure derived from sales orders, with loading and failure shown as such. */
+    const fromSalesOrders = (value: string) =>
+        ordersState === 'loading' ? <span style={{ color: 'var(--text-tertiary)' }}>{t('common.loading')}</span>
+            : ordersState === 'error' ? <span style={{ color: 'var(--danger)' }}>Couldn't load</span>
+                : value;
 
     // Product Sales aggregation — derived from displaySalesOrders (shared date filter)
     const productSalesData = (() => {
@@ -1386,16 +1422,19 @@ export default function WorklistDetailsPage() {
     return (
         <>
         <div className="animate-fade-in" style={{ width: '100%' }}>
-            <button
-                className="btn btn-secondary"
-                style={{ padding: '0.5rem 1rem', marginBottom: '1.5rem', display: 'flex', alignItems: 'center', gap: '0.5rem', fontSize: '0.875rem' }}
-                onClick={() => navigate('/worklist')}
-            >
-                <ArrowLeft size={16} /> {t('worklist_details.back_to_worklist')}
-            </button>
+            {/* Retailer portal users have no partner list to go back to — hide the control. */}
+            {!isRetailer && (
+                <button
+                    className="btn btn-secondary"
+                    style={{ padding: '0.5rem 1rem', marginBottom: '1.5rem', display: 'flex', alignItems: 'center', gap: '0.5rem', fontSize: '0.875rem' }}
+                    onClick={() => navigate('/worklist')}
+                >
+                    <ArrowLeft size={16} /> {t('worklist_details.back_to_worklist')}
+                </button>
+            )}
 
-            {/* View-only notice for sales users */}
-            {isSales && (
+            {/* View-only notice for sales and retailer portal users */}
+            {isViewOnly && (
                 <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', padding: '0.6rem 1rem', marginBottom: '1rem', background: 'hsla(45,93%,47%,0.08)', border: '1px solid hsla(45,93%,47%,0.25)', borderRadius: '8px', fontSize: '0.8rem', color: 'var(--secondary-dark)' }}>
                     👁 View-only mode — you can inspect all data but cannot modify orders, payments or notes.
                 </div>
@@ -1429,7 +1468,7 @@ export default function WorklistDetailsPage() {
                 </div>
 
                 <div style={{ display: 'flex', gap: '0.75rem', flexWrap: 'wrap' }}>
-                    {can('worklist.partners.recordPayment') && !isSales && (
+                    {can('worklist.partners.recordPayment') && !isViewOnly && (
                         <button onClick={() => setShowPaymentModal(true)} className="btn btn-primary animate-pulse" style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', padding: '0.5rem 1rem', fontSize: '0.875rem' }}>
                             ₹ {t('worklist_details.record_payment')}
                         </button>
@@ -1444,7 +1483,7 @@ export default function WorklistDetailsPage() {
                             <MessageCircle size={16} /> {t('worklist_details.whatsapp')}
                         </button>
                     )}
-                    {can('worklist.partners.delete') && (
+                    {!isViewOnly && can('worklist.partners.delete') && (
                         <button onClick={handleDeleteRetailer} className="btn" style={{ background: 'hsla(0, 84%, 60%, 0.1)', color: 'var(--danger)', padding: '0.5rem 1rem', fontSize: '0.875rem', border: '1px solid hsla(0, 84%, 60%, 0.2)' }}>
                             <Trash2 size={16} /> {t('worklist_details.delete')}
                         </button>
@@ -1485,7 +1524,7 @@ export default function WorklistDetailsPage() {
 
                 // Order trend: group salesOrders by month (last 6)
                 const monthMap: Record<string, number> = {};
-                salesOrders.forEach((so: any) => {
+                liveSalesOrders.forEach((so: any) => {
                     const d = so.createdAt?.toDate ? so.createdAt.toDate() : null;
                     if (!d) return;
                     const key = d.toLocaleDateString('en-IN', { month: 'short', year: '2-digit' });
@@ -1613,11 +1652,11 @@ export default function WorklistDetailsPage() {
                         {/* Stats grid (always visible) */}
                         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(105px, 1fr))', gap: '0.6rem', marginBottom: trendData.length > 0 ? '1.5rem' : 0 }}>
                             {[
-                                { label: 'Total Orders',    value: String(salesOrders.length),                                                                                                          color: 'var(--text-primary)' },
-                                { label: 'Avg Order Value', value: `₹${salesOrders.length > 0 ? Math.round(computedTotalSales / salesOrders.length).toLocaleString() : 0}`,                             color: 'var(--secondary)' },
+                                { label: 'Total Orders',    value: String(liveSalesOrders.length),                                                                                                          color: 'var(--text-primary)' },
+                                { label: 'Avg Order Value', value: `₹${averageOrderValue.toLocaleString()}`,                             color: 'var(--secondary)' },
                                 { label: 'Paid Amount',     value: `₹${computedTotalPaid.toLocaleString()}`,                                                                                            color: '#10b981' },
                                 { label: 'Outstanding',     value: `₹${computedOutstanding.toLocaleString()}`,                                                                                          color: computedOutstanding > 0 ? '#ef4444' : 'var(--text-tertiary)' },
-                                { label: 'Paid Orders',     value: String(salesOrders.filter((s: any) => s.paymentStatus === 'Paid').length),                                                           color: '#10b981' },
+                                { label: 'Paid Orders',     value: String(liveSalesOrders.filter((s: any) => s.paymentStatus === 'Paid').length),                                                           color: '#10b981' },
                             ].map(stat => (
                                 <div key={stat.label} style={{ background: 'var(--surface-raised)', borderRadius: '10px', padding: '0.55rem 0.75rem' }}>
                                     <div style={{ fontSize: '0.62rem', color: 'var(--text-tertiary)', textTransform: 'uppercase', letterSpacing: '0.05em', marginBottom: '0.15rem' }}>{stat.label}</div>
@@ -1716,7 +1755,7 @@ export default function WorklistDetailsPage() {
                                     <div>
                                         <div style={{ fontSize: '0.75rem', color: 'var(--text-tertiary)' }}>{t('worklist_details.last_contact')}</div>
                                         <div style={{ fontWeight: 500, fontSize: '1.125rem' }}>
-                                            {retailer.lastCalledAt ? new Date(retailer.lastCalledAt.seconds * 1000).toLocaleDateString() : t('common.not_available')}
+                                            {retailer.lastCalledAt ? formatOrderDate(new Date(retailer.lastCalledAt.seconds * 1000)) : t('common.not_available')}
                                         </div>
                                     </div>
                                 </div>
@@ -1725,7 +1764,7 @@ export default function WorklistDetailsPage() {
                                     <div>
                                         <div style={{ fontSize: '0.75rem', color: 'var(--text-tertiary)' }}>{t('worklist_details.last_order')}</div>
                                         <div style={{ fontWeight: 500, fontSize: '1.125rem' }}>
-                                            {retailer.lastOrderedAt ? new Date(retailer.lastOrderedAt.seconds * 1000).toLocaleDateString() : t('common.not_available')}
+                                            {fromSalesOrders(lastOrderOn ? formatOrderDate(lastOrderOn) : t('common.not_available'))}
                                         </div>
                                     </div>
                                 </div>
@@ -1747,7 +1786,7 @@ export default function WorklistDetailsPage() {
                                     <div>
                                         <div style={{ fontSize: '0.75rem', color: 'var(--text-tertiary)' }}>{t('dashboard.gross_revenue')}</div>
                                         <div style={{ fontWeight: 500, fontSize: '1.125rem' }}>
-                                            ₹{orders.reduce((sum, order) => sum + (Number(order.amount) || 0), 0).toLocaleString()}
+                                            {fromSalesOrders(`₹${computedTotalSales.toLocaleString()}`)}
                                         </div>
                                     </div>
                                 </div>
@@ -1756,7 +1795,7 @@ export default function WorklistDetailsPage() {
                                     <div>
                                         <div style={{ fontSize: '0.75rem', color: 'var(--text-tertiary)' }}>{t('worklist_details.average_order_value')}</div>
                                         <div style={{ fontWeight: 500, fontSize: '1.125rem' }}>
-                                            ₹{orders.length > 0 ? (orders.reduce((sum, order) => sum + (Number(order.amount) || 0), 0) / orders.length).toLocaleString() : 0}
+                                            {fromSalesOrders(`₹${averageOrderValue.toLocaleString()}`)}
                                         </div>
                                     </div>
                                 </div>
@@ -1767,7 +1806,7 @@ export default function WorklistDetailsPage() {
 
                 {activeTab === 'tasks' && (
                     <div className="animate-fade-in">
-                        {!isSales && (
+                        {!isViewOnly && (
                             <form onSubmit={handleAddTask} style={{ display: 'flex', gap: '1rem', marginBottom: '2rem' }}>
                                 <input
                                     required type="text" placeholder={t('worklist_details.add_task_placeholder')}
@@ -1797,7 +1836,7 @@ export default function WorklistDetailsPage() {
 
                 {activeTab === 'notes' && (
                     <div className="animate-fade-in">
-                        {!isSales && <form onSubmit={handleAddNote} style={{ display: 'flex', flexWrap: 'wrap', gap: '1rem', marginBottom: '2rem', alignItems: 'flex-start' }}>
+                        {!isViewOnly && <form onSubmit={handleAddNote} style={{ display: 'flex', flexWrap: 'wrap', gap: '1rem', marginBottom: '2rem', alignItems: 'flex-start' }}>
                             <div style={{ flex: '1 1 300px', position: 'relative' }}>
                                 <textarea
                                     required placeholder={t('worklist_details.add_note_placeholder')}
@@ -1864,7 +1903,7 @@ export default function WorklistDetailsPage() {
                                     </span>
                                 </div>
                             </div>
-                            {!isSales && can('worklist.retailerProfile.payments.edit') && (
+                            {!isViewOnly && can('worklist.retailerProfile.payments.edit') && (
                                 <button onClick={() => setShowPaymentModal(true)} className="btn btn-primary" style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', padding: '0.5rem 1rem', fontSize: '0.85rem' }}>
                                     <PlusCircle size={16} /> Add Payment
                                 </button>
@@ -1953,7 +1992,7 @@ export default function WorklistDetailsPage() {
                                             <th style={{ padding: '0.5rem 0.75rem', fontWeight: 600, whiteSpace: 'nowrap' }}>Method</th>
                                             <th style={{ padding: '0.5rem 0.75rem', fontWeight: 600 }}>Notes</th>
                                             <th style={{ padding: '0.5rem 0.75rem', fontWeight: 600, whiteSpace: 'nowrap' }}>Status</th>
-                                            {!isSales && <th style={{ padding: '0.5rem 0.75rem', fontWeight: 600 }}></th>}
+                                            {!isViewOnly && <th style={{ padding: '0.5rem 0.75rem', fontWeight: 600 }}></th>}
                                         </tr>
                                     </thead>
                                     <tbody>
@@ -2026,7 +2065,7 @@ export default function WorklistDetailsPage() {
                                                             )}
                                                         </div>
                                                     </td>
-                                                    {!isSales && can('worklist.retailerProfile.payments.edit') && (
+                                                    {!isViewOnly && can('worklist.retailerProfile.payments.edit') && (
                                                         <td style={{ padding: '0.7rem 0.75rem', whiteSpace: 'nowrap' }}>
                                                             <div style={{ display: 'flex', gap: '0.3rem' }}>
                                                                 <button onClick={() => openEditPayment(p)} title="Edit" className="btn btn-secondary" style={{ display: 'flex', alignItems: 'center', gap: '0.25rem', padding: '0.3rem 0.6rem', fontSize: '0.75rem' }}>
@@ -2056,7 +2095,7 @@ export default function WorklistDetailsPage() {
                                                     🟡 ₹{filteredDisplayPayments.reduce((s, p) => s + (Number(p.unallocatedAmount) || 0), 0).toLocaleString()} available
                                                 </span>
                                             </td>
-                                            {!isSales && <td />}
+                                            {!isViewOnly && <td />}
                                         </tr>
                                     </tfoot>
                                 </table>
@@ -2198,7 +2237,7 @@ export default function WorklistDetailsPage() {
                             >
                                 <AlertTriangle size={16} /> Outstanding Statement
                             </button>
-                            {!isSales && (can('worklist.partners.newSalesOrder') || can('worklist.partners.newB2BInvoice')) && (
+                            {!isViewOnly && (can('worklist.partners.newSalesOrder') || can('worklist.partners.newB2BInvoice')) && (
                                 <div style={{ display: 'flex', gap: '0.75rem', flexWrap: 'wrap' }}>
                                     {can('worklist.partners.newSalesOrder') && (
                                         <button
@@ -2222,13 +2261,22 @@ export default function WorklistDetailsPage() {
                             )}
                         </div>
 
-                        {/* Outstanding Invoice Modal */}
-                        {showOutstandingModal && retailer && (
-                            <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.6)', zIndex: 1000, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '1rem' }}>
-                                <div className="glass-panel" style={{ maxWidth: '700px', width: '100%', maxHeight: '90vh', overflowY: 'auto', borderRadius: '16px' }}>
-                                    <OutstandingInvoice retailer={retailer} onClose={() => setShowOutstandingModal(false)} />
+                        {/* Outstanding Invoice Modal — portalled to body so it centres on the viewport */}
+                        {showOutstandingModal && retailer && createPortal(
+                            <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.6)', zIndex: 9999, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '1rem' }}>
+                                <div className="glass-panel" style={{ maxWidth: '760px', width: '100%', maxHeight: '90vh', overflowY: 'auto', borderRadius: '16px' }}>
+                                    <OutstandingInvoice
+                                        retailer={retailer}
+                                        salesOrders={salesOrders}
+                                        payments={payments}
+                                        ordersState={ordersState}
+                                        paymentsState={paymentsState}
+                                        legacyUnpaid={legacyUnpaid}
+                                        onClose={() => setShowOutstandingModal(false)}
+                                    />
                                 </div>
-                            </div>
+                            </div>,
+                            document.body
                         )}
 
                         {/* Sales Orders Table */}
@@ -2265,7 +2313,7 @@ export default function WorklistDetailsPage() {
                                         </button>
                                     </div>
                                     <div style={{ display: 'flex', gap: '0.4rem', marginLeft: 'auto' }}>
-                                        {can('worklist.retailerProfile.b2bOrders.deleteOrder') && (
+                                        {!isViewOnly && can('worklist.retailerProfile.b2bOrders.deleteOrder') && (
                                             <button
                                                 onClick={() => setShowBulkDeleteModal(true)}
                                                 style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', padding: '0.32rem 0.9rem', borderRadius: '6px', border: '1px solid rgba(255,100,100,0.7)', background: 'rgba(239,68,68,0.2)', color: '#fff', fontWeight: 600, fontSize: '0.82rem', cursor: 'pointer', fontFamily: 'inherit' }}
@@ -2300,7 +2348,7 @@ export default function WorklistDetailsPage() {
                                             <thead>
                                                 {/* ── Sort row ── */}
                                                 <tr style={{ background: 'var(--surface-raised)', borderBottom: '1px solid var(--surface-border)' }}>
-                                                    {!isSales && <th style={{ width: 36, padding: '0.5rem 0.5rem' }} />}
+                                                    {!isViewOnly && <th style={{ width: 36, padding: '0.5rem 0.5rem' }} />}
                                                     <th style={{ padding: '0.5rem 0.75rem', textAlign: 'left' }}>
                                                         <SortLabel label="Invoice" active={soSortCol === 'invoice'} dir={soSortDir} onClick={() => toggleSoSort('invoice')} />
                                                     </th>
@@ -2324,7 +2372,7 @@ export default function WorklistDetailsPage() {
                                                 </tr>
                                                 {/* ── Filter row ── */}
                                                 <tr style={{ background: 'var(--surface-raised)', borderBottom: '2px solid var(--surface-border)' }}>
-                                                    {!isSales && <td style={{ padding: '0.3rem 0.5rem' }} />}
+                                                    {!isViewOnly && <td style={{ padding: '0.3rem 0.5rem' }} />}
                                                     {/* Invoice filter */}
                                                     <td style={{ padding: '0.3rem 0.75rem' }}>
                                                         <input
@@ -2379,7 +2427,7 @@ export default function WorklistDetailsPage() {
                                             <tbody>
                                                 {processedSalesOrders.length === 0 && (
                                                     <tr>
-                                                        <td colSpan={isSales ? 8 : 9} style={{ padding: '2.5rem 1rem', textAlign: 'center', color: 'var(--text-secondary)' }}>
+                                                        <td colSpan={isViewOnly ? 8 : 9} style={{ padding: '2.5rem 1rem', textAlign: 'center', color: 'var(--text-secondary)' }}>
                                                             <div style={{ fontWeight: 600, fontSize: '0.9rem', marginBottom: '0.2rem' }}>No matching invoices</div>
                                                             <div style={{ fontSize: '0.78rem', color: 'var(--text-tertiary)' }}>
                                                                 {displaySalesOrders.length > 0 ? 'Try adjusting your filters.' : 'No orders match the selected period.'}
@@ -2411,7 +2459,7 @@ export default function WorklistDetailsPage() {
                                                                 onClick={() => toggleSoExpand(so.id)}
                                                             >
                                                                 {/* Checkbox */}
-                                                                {!isSales && (
+                                                                {!isViewOnly && (
                                                                     <td style={{ padding: '0.6rem 0.5rem', textAlign: 'center' }} onClick={e => e.stopPropagation()}>
                                                                         <button
                                                                             onClick={() => toggleSoSelection(so.id)}
@@ -2490,9 +2538,9 @@ export default function WorklistDetailsPage() {
                                                             {/* ── Expandable Detail Panel ── */}
                                                             {isExpanded && (
                                                                 <tr style={{ borderBottom: '1px solid var(--surface-border)', background: 'var(--surface-raised)' }}>
-                                                                    <td colSpan={isSales ? 8 : 9} style={{ padding: '1rem 1.25rem 1.25rem' }}>
+                                                                    <td colSpan={isViewOnly ? 8 : 9} style={{ padding: '1rem 1.25rem 1.25rem' }}>
                                                                         {/* Order status controls */}
-                                                                        {isSales || !can('worklist.retailerProfile.b2bOrders.editOrder') ? (
+                                                                        {isViewOnly || !can('worklist.retailerProfile.b2bOrders.editOrder') ? (
                                                                             <div style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap', alignItems: 'center', marginBottom: '0.85rem' }}>
                                                                                 {so.status && (
                                                                                     <span style={{ fontSize: '0.72rem', padding: '0.2rem 0.55rem', borderRadius: '8px', background: 'var(--surface-base)', color: 'var(--text-secondary)', border: '1px solid var(--surface-border)', fontWeight: 600 }}>
@@ -2577,21 +2625,21 @@ export default function WorklistDetailsPage() {
 
                                                                         {/* Action buttons */}
                                                                         <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', borderTop: '1px solid var(--surface-border)', paddingTop: '0.75rem' }}>
-                                                                            {!isSales && can('worklist.retailerProfile.b2bOrders.addPayment') && outstanding > 0 && (
+                                                                            {!isViewOnly && can('worklist.retailerProfile.b2bOrders.addPayment') && outstanding > 0 && (
                                                                                 <button className="btn btn-primary"
                                                                                     onClick={() => { setPayOrder(so); setPayOrderAmount(outstanding); setPayOrderNote(''); }}
                                                                                     style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', padding: '0.38rem 0.85rem', fontSize: '0.8rem' }}>
                                                                                     <PlusCircle size={13} /> Add Payment
                                                                                 </button>
                                                                             )}
-                                                                            {!isSales && can('worklist.retailerProfile.b2bOrders.addPayment') && outstanding > 0 && availablePayments.length > 0 && (
+                                                                            {!isViewOnly && can('worklist.retailerProfile.b2bOrders.addPayment') && outstanding > 0 && availablePayments.length > 0 && (
                                                                                 <button className="btn btn-secondary"
                                                                                     onClick={() => { setLinkPaymentOrder(so); setLinkAllocations({}); }}
                                                                                     style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', padding: '0.38rem 0.85rem', fontSize: '0.8rem' }}>
                                                                                     <Link2 size={13} /> Link Payment
                                                                                 </button>
                                                                             )}
-                                                                            {!isSales && can('worklist.retailerProfile.b2bOrders.editOrder') && (
+                                                                            {!isViewOnly && can('worklist.retailerProfile.b2bOrders.editOrder') && (
                                                                                 locked ? (
                                                                                     <button className="btn btn-secondary" disabled
                                                                                         title="Order is locked for editing until Delivered or manually unlocked"
@@ -2608,7 +2656,7 @@ export default function WorklistDetailsPage() {
                                                                                     </button>
                                                                                 )
                                                                             )}
-                                                                            {isSales ? (
+                                                                            {isViewOnly ? (
                                                                                 <button className="btn btn-secondary"
                                                                                     onClick={() => tenantId && printB2BInvoice(so.id, tenantId)}
                                                                                     style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', padding: '0.38rem 0.85rem', fontSize: '0.8rem' }}>
@@ -2627,21 +2675,21 @@ export default function WorklistDetailsPage() {
                                                                                     <Printer size={13} /> View / Edit Invoice
                                                                                 </button>
                                                                             )}
-                                                                            {!isSales && can('worklist.retailerProfile.b2bOrders.editOrder') && locked && (
+                                                                            {!isViewOnly && can('worklist.retailerProfile.b2bOrders.editOrder') && locked && (
                                                                                 <button className="btn btn-secondary"
                                                                                     onClick={() => handleUnlockOrder(so.id)}
                                                                                     style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', padding: '0.38rem 0.85rem', fontSize: '0.8rem', color: '#f59e0b', borderColor: 'rgba(245,158,11,0.4)' }}>
                                                                                     <LockOpen size={13} /> Unlock Order
                                                                                 </button>
                                                                             )}
-                                                                            {!isSales && can('worklist.retailerProfile.b2bOrders.addPayment') && (so.linkedPaymentIds?.length ?? 0) > 0 && (
+                                                                            {!isViewOnly && can('worklist.retailerProfile.b2bOrders.addPayment') && (so.linkedPaymentIds?.length ?? 0) > 0 && (
                                                                                 <button className="btn btn-secondary"
                                                                                     onClick={() => handleOpenUnlinkModal(so)}
                                                                                     style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', padding: '0.38rem 0.85rem', fontSize: '0.8rem' }}>
                                                                                     <Link2 size={13} /> Unlink Payments ({so.linkedPaymentIds.length})
                                                                                 </button>
                                                                             )}
-                                                                            {can('worklist.retailerProfile.b2bOrders.deleteOrder') && (
+                                                                            {!isViewOnly && can('worklist.retailerProfile.b2bOrders.deleteOrder') && (
                                                                                 <button className="btn" onClick={() => setSoToDelete(so)}
                                                                                     style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', padding: '0.38rem 0.85rem', fontSize: '0.8rem', background: 'hsla(0,84%,60%,0.1)', color: 'var(--danger)', border: '1px solid hsla(0,84%,60%,0.3)' }}>
                                                                                     <Trash2 size={13} /> Delete
@@ -3242,7 +3290,7 @@ export default function WorklistDetailsPage() {
 
                         <div style={{ padding: '0.75rem', background: 'hsla(152,60%,40%,0.07)', borderRadius: '8px', border: '1px solid hsla(152,60%,40%,0.2)', fontSize: '0.8rem', color: 'var(--text-secondary)' }}>
                             <div style={{ fontWeight: 600, marginBottom: '0.25rem', color: 'var(--primary-light)' }}>Will include:</div>
-                            <div>• {salesOrders.length} invoice{salesOrders.length !== 1 ? 's' : ''} (Debit)</div>
+                            <div>• {liveSalesOrders.length} invoice{liveSalesOrders.length !== 1 ? 's' : ''} (Debit)</div>
                             <div>• {payments.length} payment{payments.length !== 1 ? 's' : ''} (Credit)</div>
                         </div>
 

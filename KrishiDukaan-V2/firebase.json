@@ -30,7 +30,9 @@
         "wiki/**"
       ],
       "frameworksBackend": {
-        "region": "asia-south1"
+        "region": "asia-south1",
+        "memory": "1GiB",
+        "secrets": ["RAZORPAY_WEBHOOK_SECRET", "DELHIVERY_API_TOKEN", "SHIPROCKET_API_EMAIL", "SHIPROCKET_API_PASSWORD"]
       },
       "appAssociation": "NONE",
       "headers": [
@@ -52,7 +54,9 @@
         "wiki/**"
       ],
       "frameworksBackend": {
-        "region": "asia-south1"
+        "region": "asia-south1",
+        "memory": "1GiB",
+        "secrets": ["RAZORPAY_WEBHOOK_SECRET", "DELHIVERY_API_TOKEN", "SHIPROCKET_API_EMAIL", "SHIPROCKET_API_PASSWORD"]
       }
     }
   ]

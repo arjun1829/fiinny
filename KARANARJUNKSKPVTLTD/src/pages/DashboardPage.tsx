@@ -252,17 +252,6 @@ export default function DashboardPage() {
                 </div>
                 {userRole === 'admin' && (
                     <div style={{ display: 'flex', gap: '1rem' }}>
-                        <button
-                            onClick={() => {
-                                import('../utils/seedData').then(m => {
-                                    if (tenantId) m.seedDemoData(tenantId);
-                                });
-                                alert("Seeding started. Please refresh after a few seconds.");
-                            }}
-                            className="btn btn-secondary"
-                        >
-                            Seed Demo Data
-                        </button>
                         <Link to="/onboarding" className="btn btn-primary animate-pulse" style={{ textDecoration: 'none' }}>
                             <UserPlus size={20} /> {t('dashboard.new_retailer')}
                         </Link>

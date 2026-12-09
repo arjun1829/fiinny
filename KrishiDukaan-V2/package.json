@@ -12,11 +12,13 @@
     "deploy:prod": "bash scripts/deploy-prod.sh",
     "deploy:uat": "bash scripts/deploy-uat.sh",
     "seed:uat": "npx tsx scripts/seed-uat.ts",
-    "copy:prod-to-uat": "npx tsx scripts/copy-prod-to-uat.ts"
+    "copy:prod-to-uat": "npx tsx scripts/copy-prod-to-uat.ts",
+    "wa:prepare-offer-video": "npx tsx scripts/wa-prepare-offer-video.ts"
   },
   "dependencies": {
     "@google-analytics/data": "^4.12.1",
     "@react-google-maps/api": "^2.20.8",
+    "@sparticuz/chromium": "^131.0.1",
     "@types/leaflet": "^1.9.21",
     "axios": "^1.16.0",
     "browser-image-compression": "^2.0.2",
@@ -30,6 +32,7 @@
     "lucide-react": "^0.378.0",
     "next": "14.2.3",
     "nodemailer": "^8.0.7",
+    "puppeteer-core": "^23.11.1",
     "razorpay": "^2.9.6",
     "react": "18.2.0",
     "react-dom": "18.2.0",
@@ -47,6 +50,8 @@
     "dotenv": "^17.4.2",
     "eslint": "^8.57.1",
     "eslint-config-next": "^14.2.3",
+    "ffmpeg-static": "^5.3.0",
+    "ffprobe-static": "^3.1.0",
     "postcss": "^8.5.14",
     "tailwindcss": "^3.4.19",
     "typescript": "^5.9.3"

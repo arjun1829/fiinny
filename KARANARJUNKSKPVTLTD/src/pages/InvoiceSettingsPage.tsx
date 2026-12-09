@@ -10,21 +10,37 @@ import {
 import { useAuth } from '../contexts/AuthContext';
 import { getTenantDoc } from '../utils/tenantPath';
 import { useToast } from '../contexts/ToastContext';
-import { PosInvoicePreview, type PosInvoiceItem, type PosInvoiceCustomer } from '../components/PosInvoicePreview';
+import InvoiceFieldEditor from '../components/InvoiceFieldEditor';
+import { renderInvoiceHtml } from '../utils/renderInvoice';
+import { fetchInvoiceDesign } from '../services/invoiceDesignService';
+import { getDefaultInvoiceDesign, withDesignDefaults } from '../config/invoiceFieldRegistry';
+import type { InvoiceDesign } from '../types/invoiceDesign';
 
-// ── Sample data shown in the live preview ───────────────────────────────────
-const PREVIEW_CART: PosInvoiceItem[] = [
-    { name: 'KaranArjun Power Plus 1L', mfgCompany: 'UNIMAX', batchNo: 'PP01/26', expDate: '2028-01-01', gstPct: 10, unit: 'ltr', cartQuantity: 1, cartTotal: 1500, sellingPrice: 1500, type: 'Insecticide' },
-    { name: 'Urea (45 kg)', mfgCompany: 'IFFCO', batchNo: 'URE24', expDate: '2027-06-01', gstPct: 5, unit: 'bag', cartQuantity: 2, cartTotal: 1200, sellingPrice: 600, type: 'Fertilizer' },
-    { name: 'Bajra Seeds (5 kg)', mfgCompany: 'MAHYCO', batchNo: 'BJ25A', expDate: '2026-12-01', gstPct: 0, unit: 'kg', cartQuantity: 3, cartTotal: 750, sellingPrice: 250, type: 'Seeds' },
-];
-const PREVIEW_CUSTOMER: PosInvoiceCustomer = {
-    name: 'Ramesh Patil',
-    phone: '9876543210',
-    address: 'At Nandgaon, Tal - Karjat',
-    pin: '410201',
+// ── Representative B2B order shown in the shared-renderer live preview. Same
+//    shape B2BInvoicePage.handleSave persists; used ONLY for the admin preview. ──
+const PREVIEW_ORDER: Record<string, unknown> = {
+    orderNumber: 'KA-0001',
+    invoiceType: 'B2B_GST',
+    retailerName: 'Ramesh Patil Krushi Kendra',
+    buyerAddress: 'At Nandgaon, Tal. Karjat, Dist. Raigad',
+    buyerGstin: '27AAAAA0000A1Z5',
+    buyerContact: '9876543210',
+    invoiceDate: new Date().toISOString().split('T')[0],
+    termsOfDelivery: 'By Vehicle',
+    modeOfPayment: '30 Days',
+    salesmanName: 'Suresh',
+    transporterName: 'VRL Logistics',
+    lineItems: [
+        { itemDescription: 'KaranArjun Power Plus 1L', sku: 'KA-001', hsnCode: '38089199', mfgCompany: 'UNIMAX', packing: '1 Ltr', batchNo: 'PP01/26', expDate: '01/28', gstPct: 18, per: 'Ltr', mrp: 1800, quantity: 2, rate: 1500, grossAmount: 3540 },
+        { itemDescription: 'Urea 45kg', sku: 'KA-014', hsnCode: '31021000', mfgCompany: 'IFFCO', packing: '45 Kg', batchNo: 'URE24', expDate: '06/27', gstPct: 5, per: 'Bag', mrp: 700, quantity: 3, rate: 600, grossAmount: 1890 },
+        { itemDescription: 'Bajra Seeds 5kg', sku: 'KA-021', hsnCode: '10082100', mfgCompany: 'MAHYCO', packing: '5 Kg', batchNo: 'BJ25A', expDate: '12/26', gstPct: 0, per: 'Kg', mrp: 300, quantity: 5, rate: 250, grossAmount: 1250 },
+    ],
+    taxableValue: 6093,
+    cgst: 333.5, sgst: 333.5, totalTax: 667,
+    discountAmount: 50, roundOff: 0,
+    netAmount: 6710, grandTotal: 6710,
+    previousBalance: 1200, netBalance: 7910,
 };
-const PREVIEW_GRAND_TOTAL = PREVIEW_CART.reduce((s, i) => s + i.cartTotal, 0);
 
 // ── Card wrapper ─────────────────────────────────────────────────────────────
 function Card({ title, icon, children }: { title: string; icon: React.ReactNode; children: React.ReactNode }) {
@@ -80,9 +96,15 @@ export default function InvoiceSettingsPage() {
     const sigInputRef = useRef<HTMLInputElement>(null);
     const logoInputRef = useRef<HTMLInputElement>(null);
 
-    // Preview controls
-    const [previewFormat, setPreviewFormat] = useState<'A5' | 'A4'>('A5');
-    const [zoom, setZoom] = useState(1);
+    // Preview controls — the admin preview is A4 PORTRAIT only (landscape removed
+    // from this workflow for now), rendered by the SAME shared engine as the
+    // Invoice Settings tab and the real printed invoice.
+    const [zoom, setZoom] = useState(0.7);
+    // Current B2B A4 design (draft/published) that drives the preview layout.
+    const [biDesign, setBiDesign] = useState<InvoiceDesign | null>(null);
+
+    // Sub-tab: Business Information (branding form) vs Invoice Settings (Field Editor).
+    const [section, setSection] = useState<'business' | 'invoice'>('business');
 
     const set = (patch: Partial<typeof settings>) => setSettings(s => ({ ...s, ...patch }));
 
@@ -123,6 +145,16 @@ export default function InvoiceSettingsPage() {
             .catch(console.error)
             .finally(() => setLoading(false));
     }, [tenantId, userRole]);
+
+    // Load the B2B A4 design so the Business Information preview reflects the
+    // current Invoice Settings layout (not a hardcoded sample). fetchInvoiceDesign
+    // never throws (falls back to the Classic default), so this is safe.
+    useEffect(() => {
+        if (!tenantId || userRole !== 'admin') return;
+        let alive = true;
+        fetchInvoiceDesign(tenantId, 'b2b_a4').then(d => { if (alive) setBiDesign(d); }).catch(console.error);
+        return () => { alive = false; };
+    }, [tenantId, userRole, section]);
 
     const handleSave = async (e: React.FormEvent) => {
         e.preventDefault();
@@ -170,11 +202,26 @@ export default function InvoiceSettingsPage() {
         signatureUrl: settings.signatureUrl,
         signatureName: settings.signatureName,
         upiId: settings.upiId,
+        bankDetails: settings.bankDetails,
+        terms: settings.terms,
         fertilizerLicense: settings.fertilizerLicense,
         pesticideLicense: settings.pesticideLicense,
         seedsLicense: settings.seedsLicense,
         invoiceTextCase: settings.invoiceTextCase,
     };
+
+    // Shared-renderer preview HTML — A4 portrait, driven by the current A4 design
+    // (forced to the design path, version ≥ 1) and the live branding above. This
+    // is the SAME engine the Invoice Settings tab and the printed invoice use.
+    const biDesignResolved: InvoiceDesign = {
+        ...withDesignDefaults(biDesign ?? getDefaultInvoiceDesign('b2b_a4')),
+        version: Math.max(1, biDesign?.version ?? 0),
+        paper: 'A4',
+        orientation: 'portrait',
+    };
+    const previewHtml = renderInvoiceHtml(PREVIEW_ORDER, previewBranding, biDesignResolved);
+    // A4 portrait sheet at 96 dpi; scaled by zoom.
+    const SHEET_W = 794, SHEET_H = 1123;
 
     const inputStyle: React.CSSProperties = {
         width: '100%',
@@ -199,16 +246,41 @@ export default function InvoiceSettingsPage() {
                     </div>
                     <div>
                         <h1 style={{ margin: 0, fontSize: '1.15rem', fontWeight: 800 }}>Invoice Settings</h1>
-                        <p style={{ margin: 0, fontSize: '0.8rem', color: 'var(--text-secondary)' }}>Configure branding, licenses, and preview the live invoice</p>
+                        <p style={{ margin: 0, fontSize: '0.8rem', color: 'var(--text-secondary)' }}>Configure branding, licenses, and the printed invoice layout</p>
                     </div>
+                </div>
+
+                {/* Sub-tabs */}
+                <div style={{ display: 'flex', gap: '0.25rem' }}>
+                    {([
+                        ['business', 'Business Information'],
+                        ['invoice', 'Invoice Settings'],
+                    ] as const).map(([id, label]) => (
+                        <button key={id} onClick={() => setSection(id)}
+                            style={{
+                                padding: '0.55rem 1rem', border: 'none', background: 'transparent', cursor: 'pointer',
+                                fontFamily: 'inherit', fontSize: '0.85rem', fontWeight: section === id ? 800 : 500,
+                                color: section === id ? 'var(--primary)' : 'var(--text-secondary)',
+                                borderBottom: section === id ? '2px solid var(--primary)' : '2px solid transparent',
+                            }}>
+                            {label}
+                        </button>
+                    ))}
                 </div>
             </div>
 
-            {/* Two-column body */}
-            <div style={{ display: 'grid', gridTemplateColumns: '420px 1fr', flex: 1, overflow: 'hidden' }}>
+            {/* ── Invoice Settings (Field Editor) ── */}
+            {section === 'invoice' && <InvoiceFieldEditor />}
 
-                {/* ── LEFT: Settings form ──────────────────────────────────── */}
-                <form onSubmit={handleSave} style={{ overflowY: 'auto', padding: '1.25rem', borderRight: '1px solid var(--surface-border)' }}>
+            {/* ── Business Information (branding form + preview) ── */}
+            {section === 'business' && (
+            <div className="inv-biz-grid" style={{ display: 'grid', gridTemplateColumns: '420px 1fr', alignItems: 'start', flex: 1, minHeight: 0 }}>
+                {/* Responsive: stack on narrow screens; the preview then flows below
+                    the form instead of sticking over it. */}
+                <style>{`@media (max-width: 900px){ .inv-biz-grid{ grid-template-columns:1fr !important; } .inv-biz-preview{ position:static !important; height:auto !important; } }`}</style>
+
+                {/* ── LEFT: Settings form (scrolls with the page) ──────────── */}
+                <form onSubmit={handleSave} style={{ padding: '1.25rem', borderRight: '1px solid var(--surface-border)' }}>
 
                     {/* Business Information */}
                     <Card title="Business Information" icon={<Building2 size={15} />}>
@@ -368,22 +440,13 @@ export default function InvoiceSettingsPage() {
                     </button>
                 </form>
 
-                {/* ── RIGHT: Live preview ─────────────────────────────────── */}
-                <div style={{ display: 'flex', flexDirection: 'column', background: 'var(--bg-color)', overflow: 'hidden' }}>
+                {/* ── RIGHT: Live preview — sticky, A4 portrait, shared renderer ── */}
+                <div className="inv-biz-preview" style={{ position: 'sticky', top: 0, alignSelf: 'start', height: '100vh', display: 'flex', flexDirection: 'column', background: 'var(--bg-color)', overflow: 'hidden' }}>
 
                     {/* Preview toolbar */}
                     <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', padding: '0.65rem 1.25rem', borderBottom: '1px solid var(--surface-border)', background: 'var(--surface-base)', flexShrink: 0, flexWrap: 'wrap' }}>
                         <span style={{ fontWeight: 700, fontSize: '0.8rem', color: 'var(--text-secondary)', marginRight: '0.25rem' }}>Live Preview</span>
-
-                        {/* Format toggle */}
-                        <div style={{ display: 'flex', borderRadius: '8px', overflow: 'hidden', border: '1px solid var(--surface-border)' }}>
-                            {(['A5', 'A4'] as const).map(f => (
-                                <button key={f} type="button" onClick={() => setPreviewFormat(f)}
-                                    style={{ padding: '0.3rem 0.75rem', border: 'none', fontWeight: 700, fontSize: '0.78rem', cursor: 'pointer', fontFamily: 'inherit', background: previewFormat === f ? 'var(--primary)' : 'var(--surface-raised)', color: previewFormat === f ? 'white' : 'var(--text-secondary)', transition: 'all 0.15s' }}>
-                                    {f}
-                                </button>
-                            ))}
-                        </div>
+                        <span style={{ fontSize: '0.72rem', padding: '0.2rem 0.55rem', borderRadius: '999px', fontWeight: 700, background: 'var(--surface-raised)', color: 'var(--text-secondary)' }}>B2B A4 · Portrait</span>
 
                         <div style={{ width: '1px', height: '20px', background: 'var(--surface-border)' }} />
 
@@ -399,7 +462,7 @@ export default function InvoiceSettingsPage() {
                             style={{ background: 'var(--surface-raised)', border: '1px solid var(--surface-border)', borderRadius: '6px', padding: '0.3rem 0.5rem', cursor: 'pointer', display: 'flex', alignItems: 'center', color: 'var(--text-secondary)' }}>
                             <ZoomIn size={15} />
                         </button>
-                        <button type="button" onClick={() => setZoom(previewFormat === 'A5' ? 0.9 : 0.7)}
+                        <button type="button" onClick={() => setZoom(0.7)}
                             style={{ background: 'var(--surface-raised)', border: '1px solid var(--surface-border)', borderRadius: '6px', padding: '0.3rem 0.5rem', cursor: 'pointer', display: 'flex', alignItems: 'center', color: 'var(--text-secondary)' }}>
                             <Maximize2 size={15} />
                         </button>
@@ -408,30 +471,20 @@ export default function InvoiceSettingsPage() {
                     {/* Scrollable preview area */}
                     <div style={{ flex: 1, overflowY: 'auto', padding: '1.5rem', display: 'flex', justifyContent: 'center', alignItems: 'flex-start', background: '#e8e8e8' }}>
                         <div style={{
-                            transform: `scale(${zoom})`,
-                            transformOrigin: 'top center',
-                            // Reserve space so the container doesn't collapse when zoomed out
-                            marginBottom: `${(zoom - 1) * -50}%`,
+                            width: Math.round(SHEET_W * zoom),
+                            height: Math.round(SHEET_H * zoom),
+                            flexShrink: 0,
+                            background: '#fff',
                             boxShadow: '0 4px 24px rgba(0,0,0,0.18)',
                             borderRadius: '4px',
-                            overflow: 'hidden',
-                            // A5 landscape ≈ 210×148mm; A4 portrait ≈ 210×297mm
-                            width: previewFormat === 'A5' ? '794px' : '595px',
                         }}>
-                            <PosInvoicePreview
-                                cart={PREVIEW_CART}
-                                customer={PREVIEW_CUSTOMER}
-                                branding={previewBranding}
-                                billNumber="KA-0001"
-                                grandTotal={PREVIEW_GRAND_TOTAL}
-                                billFormat={previewFormat}
-                                invoiceDate={new Date().toISOString().split('T')[0]}
-                                modeOfPayment="Cash"
-                            />
+                            <iframe title="Invoice preview" srcDoc={previewHtml}
+                                style={{ width: SHEET_W, height: SHEET_H, border: 'none', background: '#fff', display: 'block', transform: `scale(${zoom})`, transformOrigin: 'top left' }} />
                         </div>
                     </div>
                 </div>
             </div>
+            )}
         </div>
     );
 }

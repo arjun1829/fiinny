@@ -17,6 +17,17 @@ class AvailabilityEntry {
   final bool? isOnline;
   final List<VariantModel>? variants;
 
+  /// This store's own GST and delivery offers on the product (mirrored from
+  /// its product copy onto the marketplace card, like the web's
+  /// types/product.ts availability[]). Used to price it delivered
+  /// (core/services/delivered_price_service.dart). Null = not on the card.
+  final bool? gstApplicable;
+  final double? gstRate;
+  final bool? gstIncluded;
+  final double? extraDeliveryCharge;
+  final bool? freeDelivery;
+  final double? sellerDeliveryPct;
+
   const AvailabilityEntry({
     required this.storeId,
     this.storePhone,
@@ -26,6 +37,12 @@ class AvailabilityEntry {
     this.discountPct = 0,
     this.isOnline,
     this.variants,
+    this.gstApplicable,
+    this.gstRate,
+    this.gstIncluded,
+    this.extraDeliveryCharge,
+    this.freeDelivery,
+    this.sellerDeliveryPct,
   });
 
   factory AvailabilityEntry.fromMap(Map<String, dynamic> m) {
@@ -40,6 +57,12 @@ class AvailabilityEntry {
       variants: (m['variants'] as List?)
           ?.map((v) => VariantModel.fromMap(v as Map<String, dynamic>))
           .toList(),
+      gstApplicable: m['gstApplicable'] as bool?,
+      gstRate: (m['gstRate'] as num?)?.toDouble(),
+      gstIncluded: m['gstIncluded'] as bool?,
+      extraDeliveryCharge: (m['extraDeliveryCharge'] as num?)?.toDouble(),
+      freeDelivery: m['freeDelivery'] as bool?,
+      sellerDeliveryPct: (m['sellerDeliveryPct'] as num?)?.toDouble(),
     );
   }
 
@@ -52,6 +75,12 @@ class AvailabilityEntry {
     if (discountPct > 0) 'discountPct': discountPct,
     'isOnline': isOnline,
     'variants': variants?.map((v) => v.toMap()).toList(),
+    if (gstApplicable != null) 'gstApplicable': gstApplicable,
+    if (gstRate != null) 'gstRate': gstRate,
+    if (gstIncluded != null) 'gstIncluded': gstIncluded,
+    if (extraDeliveryCharge != null) 'extraDeliveryCharge': extraDeliveryCharge,
+    if (freeDelivery != null) 'freeDelivery': freeDelivery,
+    if (sellerDeliveryPct != null) 'sellerDeliveryPct': sellerDeliveryPct,
   };
 }
 
@@ -83,6 +112,9 @@ class CatalogModel {
   final String id;
   final String name;
   final List<String> nameSearch;
+  /// Searches an admin linked to this product (Admin > Search links), from
+  /// the card's `searchAliases`. Market search matches them like the name.
+  final List<String> searchAliases;
   final String category;
   final List<String> images;
   final double price;
@@ -144,6 +176,12 @@ class CatalogModel {
   // Merging / web schema fields
   final String? manufacturerId;
   final String? manufacturerPhone;
+  /// The product owner's phone (manufacturer or self-listing retailer).
+  final String? ownerPhone;
+  /// Server-decided (functions/src/marketplace/online-eligibility.ts): whether
+  /// the OWNER can take an online order for this product, by the same rule
+  /// checkout uses. null on products the server hasn't decided yet.
+  final bool? ownerOnline;
   final String? source;
   final String? retailerId;
   final String? retailerPhone;
@@ -178,6 +216,7 @@ class CatalogModel {
     required this.id,
     required this.name,
     required this.nameSearch,
+    this.searchAliases = const [],
     required this.category,
     required this.images,
     required this.price,
@@ -207,6 +246,8 @@ class CatalogModel {
     this.sellerDiscounts = const {},
     this.manufacturerId,
     this.manufacturerPhone,
+    this.ownerPhone,
+    this.ownerOnline,
     this.source,
     this.retailerId,
     this.retailerPhone,
@@ -239,6 +280,7 @@ class CatalogModel {
     String? id,
     String? name,
     List<String>? nameSearch,
+    List<String>? searchAliases,
     String? category,
     List<String>? images,
     double? price,
@@ -268,6 +310,8 @@ class CatalogModel {
     Map<String, double>? sellerDiscounts,
     String? manufacturerId,
     String? manufacturerPhone,
+    String? ownerPhone,
+    bool? ownerOnline,
     String? source,
     String? retailerId,
     String? retailerPhone,
@@ -289,6 +333,7 @@ class CatalogModel {
       id: id ?? this.id,
       name: name ?? this.name,
       nameSearch: nameSearch ?? this.nameSearch,
+      searchAliases: searchAliases ?? this.searchAliases,
       category: category ?? this.category,
       images: images ?? this.images,
       price: price ?? this.price,
@@ -318,6 +363,8 @@ class CatalogModel {
       sellerDiscounts: sellerDiscounts ?? this.sellerDiscounts,
       manufacturerId: manufacturerId ?? this.manufacturerId,
       manufacturerPhone: manufacturerPhone ?? this.manufacturerPhone,
+      ownerPhone: ownerPhone ?? this.ownerPhone,
+      ownerOnline: ownerOnline ?? this.ownerOnline,
       source: source ?? this.source,
       retailerId: retailerId ?? this.retailerId,
       retailerPhone: retailerPhone ?? this.retailerPhone,
@@ -356,6 +403,11 @@ class CatalogModel {
     final lowestPrice = (d['lowestPrice'] as num?)?.toDouble();
     final createdAtMs = (d['createdAtMs'] as num?)?.toInt() ?? 0;
     return base.copyWith(
+      searchAliases: (d['searchAliases'] as List?)
+              ?.map((e) => e.toString().toLowerCase().trim())
+              .where((e) => e.isNotEmpty)
+              .toList() ??
+          const [],
       price: lowestPrice,
       lowestPrice: lowestPrice,
       reviewCount: (d['totalReviews'] as num?)?.toInt(),
@@ -569,6 +621,8 @@ class CatalogModel {
       maxDiscountPct: maxDiscountPct,
       manufacturerId: manufacturerId,
       manufacturerPhone: manufacturerPhone,
+      ownerPhone: d['ownerPhone'] as String?,
+      ownerOnline: d['ownerOnline'] as bool?,
       source: source,
       retailerId: retailerId,
       retailerPhone: retailerPhone,

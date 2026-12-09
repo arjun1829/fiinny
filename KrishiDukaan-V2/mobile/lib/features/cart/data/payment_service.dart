@@ -96,6 +96,8 @@ class PaymentService {
     String? customerPhone,
     Map<String, dynamic>? customerAddress,
     Map<String, double>? deliveryBySeller,
+    /// Delivery pincode: the courier price is quoted to it.
+    String? customerPincode,
   }) async {
     final token = await FirebaseAuth.instance.currentUser?.getIdToken();
     if (token == null) throw Exception('Not authenticated');
@@ -107,7 +109,7 @@ class PaymentService {
     final deliveryPlusGst = clientDelivery + clientGst;
     final clientGrandTotal = clientSubtotal + deliveryPlusGst;
 
-    final response = await http.post(
+    Future<http.Response> send() => http.post(
       Uri.parse('${AppConfig.apiBaseUrl}/api/payment/create-cart-order'),
       headers: {
         'Authorization': 'Bearer $token',
@@ -150,14 +152,128 @@ class PaymentService {
         'customerPhone': ?customerPhone,
         'customerAddress': ?customerAddress,
         'deliveryBySeller': ?deliveryBySeller,
+        'customerPincode': ?customerPincode,
       }),
     );
 
+    var response = await send();
+
+    // One automatic retry when the server itself fell over (5xx) — e.g. the
+    // website server instance was killed mid-request (out of memory, 12 Nov
+    // 2026), which the shopper saw as "Internal Server Error". Safe: no money
+    // moves at this step. At worst the first attempt left an unpaid Razorpay
+    // order behind, which simply expires. 4xx answers (validation, stock,
+    // sell-area, auth) are real answers and are never retried.
+    if (response.statusCode >= 500) {
+      await Future<void>.delayed(const Duration(milliseconds: 800));
+      response = await send();
+    }
+
     if (response.statusCode != 200) {
-      throw Exception('Failed to create order: ${response.body}');
+      // A bare 5xx body ("Internal Server Error") tells the shopper nothing.
+      final serverDown = response.statusCode >= 500 &&
+          !response.body.trimLeft().startsWith('{');
+      throw Exception(serverDown
+          ? 'Failed to create order: the server is busy, please tap Pay Now again.'
+          : 'Failed to create order: ${response.body}');
     }
 
     return jsonDecode(response.body) as Map<String, dynamic>;
+  }
+
+  /// The server's exact price for the cart (create-cart-order, quoteOnly):
+  /// the cheaper of Delhivery and Shiprocket per seller parcel to [pincode], or
+  /// the seller's own charge where no courier serves it. Paying afterwards hits
+  /// the server's quote cache, so this equals what will be charged.
+  /// Null when it can't be fetched (the slab estimate is shown instead).
+  Future<CartQuote?> quoteCart({
+    required List<CartItemModel> items,
+    required String pincode,
+    String? customerDeliveryState,
+  }) async {
+    final token = await FirebaseAuth.instance.currentUser?.getIdToken();
+    if (token == null || items.isEmpty) return null;
+    try {
+      final response = await http
+          .post(
+            Uri.parse('${AppConfig.apiBaseUrl}/api/payment/create-cart-order'),
+            headers: {
+              'Authorization': 'Bearer $token',
+              'Content-Type': 'application/json',
+              if (!kIsWeb) 'x-client': 'mobile',
+            },
+            body: jsonEncode({
+              'quoteOnly': true,
+              'items': items.map((i) => {
+                'productId': i.catalogId,
+                'sellerId': i.sellerPhone,
+                'sellerPhone': i.sellerPhone,
+                'qty': i.quantity,
+                if (i.variantLabel != null && i.variantLabel!.isNotEmpty)
+                  'variantUnit': i.variantLabel,
+              }).toList(),
+              'userId': FirebaseAuth.instance.currentUser?.uid,
+              'clientGstAdded': 0,
+              'customerDeliveryState': ?customerDeliveryState,
+              'customerPincode': pincode,
+            }),
+          )
+          .timeout(const Duration(seconds: 20));
+      if (response.statusCode != 200) return null;
+      final body = jsonDecode(response.body);
+      if (body is! Map || body['quoteOnly'] != true) return null;
+      final sellers = body['sellerBreakdown'] is List ? body['sellerBreakdown'] as List : const [];
+      final couriers = <String>[];
+      // "Delivery by": the latest seller parcel, and only when every seller
+      // ships by courier with a date (a seller's own delivery has none).
+      String? deliveryBy;
+      var allDated = sellers.isNotEmpty;
+      // Delivery offers the stores gave (app/lib/free-delivery.ts).
+      var storesCover = 0.0;
+      double? freeAbove;
+      // KrishiDukan's free-delivery campaign (docs/delivery-money-architecture.md).
+      var campaignPays = 0.0;
+      String? campaignName;
+      for (final b in sellers.whereType<Map>()) {
+        final d = b['delivery'];
+        final by = d is Map && d['courier'] is Map ? (d['courier'] as Map)['deliveryBy']?.toString() : null;
+        if (d is Map && d['free'] != true) {
+          storesCover += (d['sellerCovers'] as num?)?.toDouble() ?? 0;
+        }
+        if (d is Map && d['campaign'] is Map) {
+          final c = d['campaign'] as Map;
+          campaignPays += (c['platformPays'] as num?)?.toDouble() ?? 0;
+          campaignName ??= c['name']?.toString();
+        }
+        final above = d is Map ? (d['freeAboveApplied'] as num?)?.toDouble() : null;
+        if (above != null && above > 0 && (freeAbove == null || above < freeAbove)) {
+          freeAbove = above;
+        }
+        if (d is! Map || d['mode'] != 'courier' || by == null || by.isEmpty) {
+          allDated = false;
+        } else if (deliveryBy == null || by.compareTo(deliveryBy) > 0) {
+          deliveryBy = by;
+        }
+        if (d is Map && d['mode'] == 'courier' && d['courier'] is Map) {
+          final c = d['courier'] as Map;
+          final name = c['carrier'] == 'delhivery' ? 'Delhivery ${c['service']}' : 'Shiprocket (${c['service']})';
+          final eta = (c['etaDays'] as num?)?.toInt();
+          couriers.add(eta != null && eta > 0 ? '$name · ~$eta days' : name);
+        }
+      }
+      return CartQuote(
+        delivery: (body['delivery'] as num?)?.toDouble() ?? 0,
+        gstAdded: (body['gstAdded'] as num?)?.toDouble() ?? 0,
+        couriers: couriers,
+        deliveryBy: allDated ? deliveryBy : null,
+        storesCover: storesCover,
+        freeAbove: freeAbove,
+        campaignName: campaignPays > 0 ? campaignName : null,
+        campaignPays: campaignPays,
+      );
+    } catch (_) {
+      return null;
+    }
   }
 
   /// Confirms whether a Razorpay order actually has a captured payment,
@@ -326,4 +442,32 @@ class PaymentService {
 
     return response.statusCode == 200;
   }
+}
+
+
+/// The server's price for the cart before paying (see [PaymentService.quoteCart]).
+class CartQuote {
+  final double delivery;
+  final double gstAdded;
+  /// One line per seller parcel priced by a courier, e.g. "Delhivery Surface · ~3 days".
+  final List<String> couriers;
+  /// Estimated delivery date, YYYY-MM-DD; null unless every parcel has one.
+  final String? deliveryBy;
+  /// Rupees of delivery the stores' share offers took off.
+  final double storesCover;
+  /// A store's "free delivery from ₹X" made its part free (the lowest such X).
+  final double? freeAbove;
+  /// KrishiDukan's campaign paying for delivery: its name, and the ₹ it covers.
+  final String? campaignName;
+  final double campaignPays;
+  const CartQuote({
+    required this.delivery,
+    required this.gstAdded,
+    required this.couriers,
+    this.deliveryBy,
+    this.storesCover = 0,
+    this.freeAbove,
+    this.campaignName,
+    this.campaignPays = 0,
+  });
 }

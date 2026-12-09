@@ -31,9 +31,6 @@ env:
   - variable: NEXT_PUBLIC_BASE_URL
     value: https://krishidukan.com
 
-  - variable: NEXT_PUBLIC_RAZORPAY_KEY_ID
-    value: rzp_live_S1aAwIHZXLMSDG
-
   - variable: NEXT_PUBLIC_GOOGLE_MAPS_API_KEY
     value: AIzaSyDh_Y67TDJc2KLLJ8Wcc2JvEeHzmfVL778
 
@@ -62,7 +59,7 @@ env:
 
   # ─── Razorpay (server-side) ────────────────────────────────────────────────
   - variable: RAZORPAY_KEY_ID
-    value: rzp_live_S1aAwIHZXLMSDG
+    value: rzp_live_U4gym2XAeWIMGm
 
   - variable: RAZORPAY_KEY_SECRET
     secret: RAZORPAY_KEY_SECRET

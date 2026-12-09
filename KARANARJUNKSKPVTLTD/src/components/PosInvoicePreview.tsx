@@ -95,6 +95,7 @@ export interface PosInvoiceItem {
     gstPct?: number;
     unit?: string;
     baseUnit?: string;
+    unitSize?: number;   // Numeric package size — combined with unit for display (e.g. "5 Kg")
     cartQuantity: number;
     cartTotal: number;
     sellingPrice?: number;
@@ -153,6 +154,30 @@ interface Props {
     // normal invoice behaviour, so existing POS bill printing is unaffected.
     documentTitle?: string;
     originalBillNumber?: string;
+}
+
+/**
+ * Props for reprinting a saved POS bill (salesOrders doc) — shared by POSPage's
+ * Reprint and the CA PDF export so both always print the same bill.
+ */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any, react-refresh/only-export-components
+export function posReprintProps(order: Record<string, any>) {
+    return {
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        cart: (order.lineItems || []).map((li: any) => ({
+            name: li.productName, cartQuantity: li.quantity, baseUnit: li.unit,
+            sellingPrice: li.mrp, maxRetailPrice: li.mrp, cartTotal: li.amount, gstPct: li.gstPct,
+            mfgCompany: li.mfgCompany, batchNo: li.batchNo, expDate: li.expDate,
+        })),
+        customer: { name: order.retailerName, phone: order.phoneNumber, address: order.address, pin: order.pin, taluka: order.taluka, district: order.district },
+        billNumber: order.orderNumber,
+        transportCharges: order.transportCharges || 0,
+        laborCharges: order.laborCharges || 0,
+        discount: order.discount || 0,
+        grandTotal: order.grandTotal || 0,
+        invoiceDate: order.invoiceDate || '',
+        modeOfPayment: order.paymentMethod || 'Cash',
+    };
 }
 
 // ── Component — single source of truth for the POS GST invoice layout ────────
@@ -337,7 +362,7 @@ export function PosInvoicePreview({
                                     <td style={{ border: '1px solid #e0e0e0', padding: '1.5px 2px', textAlign: 'center' as const, whiteSpace: 'normal', wordBreak: 'break-word', lineHeight: 1.15 }}>{up(item.mfgCompany) || ''}</td>
                                     <td style={{ border: '1px solid #e0e0e0', padding: '1.5px 2px', textAlign: 'center' as const, whiteSpace: 'normal', wordBreak: 'break-word', lineHeight: 1.15 }}>{up(item.batchNo) || ''}</td>
                                     <td style={{ border: '1px solid #e0e0e0', padding: '1.5px 1px', textAlign: 'center' as const, whiteSpace: 'nowrap' }}>{toMonthYear(item.expDate || '')}</td>
-                                    <td style={{ border: '1px solid #e0e0e0', padding: '1.5px 1px', textAlign: 'center' as const, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{up(item.unit || item.baseUnit) || ''}</td>
+                                    <td style={{ border: '1px solid #e0e0e0', padding: '1.5px 1px', textAlign: 'center' as const, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{up(item.unitSize && item.unitSize > 0 ? `${item.unitSize} ${item.unit || item.baseUnit || ''}`.trim() : (item.unit || item.baseUnit)) || ''}</td>
                                     <td style={{ border: '1px solid #e0e0e0', padding: '1.5px 1px', textAlign: 'center' as const, fontWeight: 700 }}>{item.cartQuantity}</td>
                                     <td style={{ border: '1px solid #e0e0e0', padding: '1.5px 3px', textAlign: 'right' as const }}>{rate(item)}</td>
                                     <td style={{ border: '1px solid #e0e0e0', padding: '1.5px 1px', textAlign: 'center' as const }}>{lineGst(item)}%</td>
@@ -510,7 +535,7 @@ export function PosInvoicePreview({
                                     <td style={{ textAlign: 'center' as const }}>{up(item.batchNo) || ''}</td>
                                     <td style={{ textAlign: 'center' as const }}>{toMonthYear(item.expDate || '')}</td>
                                     <td style={{ textAlign: 'center' as const }}>{lineGst(item)}</td>
-                                    <td style={{ textAlign: 'center' as const }}>{up(item.unit || item.baseUnit) || ''}</td>
+                                    <td style={{ textAlign: 'center' as const }}>{up(item.unitSize && item.unitSize > 0 ? `${item.unitSize} ${item.unit || item.baseUnit || ''}`.trim() : (item.unit || item.baseUnit)) || ''}</td>
                                     <td style={{ textAlign: 'center' as const }}>{item.cartQuantity}</td>
                                     <td style={{ textAlign: 'center' as const }}>{rate(item)}</td>
                                     <td style={{ textAlign: 'center' as const }}>{fmt(item.cartTotal)}</td>
