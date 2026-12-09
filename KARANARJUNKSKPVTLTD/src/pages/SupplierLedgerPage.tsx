@@ -78,6 +78,10 @@ const TAB_PERM: Record<SupplierTab, string> = {
 type PartyFilter = 'all' | 'suppliers' | 'transporters';
 type SortCol = 'name' | 'invoiced' | 'paid' | 'outstanding' | 'nextPayment';
 
+// Temporarily hidden. The /careoff-sync page and its sync logic are unchanged;
+// set to true to show the button again.
+const SHOW_CARE_OFF_SYNC_BUTTON = false;
+
 const fmtInr = (n: number) => `₹${(n || 0).toLocaleString('en-IN')}`;
 const fmtDate = (d: string) => {
   const [y, m, day] = d.split('-').map(Number);
@@ -415,9 +419,11 @@ export default function SupplierLedgerPage() {
           </p>
         </div>
         <div style={{ display: 'flex', gap: '0.75rem', flexWrap: 'wrap' }}>
-          <button className="btn btn-secondary" onClick={() => navigate('/careoff-sync')} style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-            <Link2 size={16} /> Sync Care-Off → AR
-          </button>
+          {SHOW_CARE_OFF_SYNC_BUTTON && (
+            <button className="btn btn-secondary" onClick={() => navigate('/careoff-sync')} style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+              <Link2 size={16} /> Sync Care-Off → AR
+            </button>
+          )}
           <button className="btn btn-primary" onClick={() => setShowAddSupplier(true)} style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
             <Plus size={16} /> Add Supplier
           </button>

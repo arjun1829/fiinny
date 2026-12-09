@@ -16,7 +16,8 @@ import { useFeaturePermissions } from '../hooks/useFeaturePermissions';
 import { getTenantDoc, getTenantCollection } from '../utils/tenantPath';
 import { useSchema } from '../contexts/SchemaContext';
 import DynamicForm from '../components/DynamicForm';
-import OutstandingInvoice from '../components/OutstandingInvoice';
+import OutstandingInvoice, { type LoadState } from '../components/OutstandingInvoice';
+import { computeRetailerFinancials, isLiveSalesOrder, latestOrderDate, formatOrderDate } from '../utils/retailerFinancials';
 import DatePeriodFilter from '../components/DatePeriodFilter';
 import { SortLabel, ColumnNumFilter, type NumFilter, EMPTY_NUM, matchNum, isNumActive } from '../components/tableFilters';
 import { type FinancialPeriod, getFinancialDateRange } from '../utils/financialPeriod';
@@ -145,6 +146,12 @@ export default function WorklistDetailsPage() {
     const [orders, setOrders] = useState<Order[]>([]);
     const [salesOrders, setSalesOrders] = useState<any[]>([]);
     const [payments, setPayments] = useState<Payment[]>([]);
+    // Load state of the two financial listeners, keyed by retailer so a previous
+    // partner's "ready" never carries over to the next one.
+    const [soLoad, setSoLoad] = useState<{ id?: string; state: LoadState }>({ state: 'loading' });
+    const [pmtLoad, setPmtLoad] = useState<{ id?: string; state: LoadState }>({ state: 'loading' });
+    const ordersState: LoadState = soLoad.id === id ? soLoad.state : 'loading';
+    const paymentsState: LoadState = pmtLoad.id === id ? pmtLoad.state : 'loading';
 
     // Retailer portal users may only ever view their OWN record. If the URL id is not
     // their linked retailer, bounce to their own profile. Firestore rules already deny
@@ -332,8 +339,9 @@ export default function WorklistDetailsPage() {
                 const docs = snap.docs.map(doc => ({ id: doc.id, ...doc.data() } as Payment));
                 docs.sort((a, b) => (b.createdAt?.seconds ?? 0) - (a.createdAt?.seconds ?? 0));
                 setPayments(docs);
+                setPmtLoad({ id, state: 'ready' });
             },
-            (err) => console.error('Payments listener error:', err)
+            (err) => { console.error('Payments listener error:', err); setPmtLoad({ id, state: 'error' }); }
         );
 
         // orderBy removed — composite index not available; sort client-side instead
@@ -372,8 +380,9 @@ export default function WorklistDetailsPage() {
                     return (b.createdAt?.seconds ?? 0) - (a.createdAt?.seconds ?? 0);
                 });
                 setSalesOrders(docs);
+                setSoLoad({ id, state: 'ready' });
             },
-            (err) => console.error('SalesOrders listener error:', err)
+            (err) => { console.error('SalesOrders listener error:', err); setSoLoad({ id, state: 'error' }); }
         );
 
         return () => {
@@ -502,7 +511,7 @@ export default function WorklistDetailsPage() {
 
             generateRetailerStatement({
                 retailer,
-                salesOrders,
+                salesOrders: salesOrders.filter(isLiveSalesOrder),
                 payments,
                 branding: {
                     businessName: brd.businessName || 'Business',
@@ -1112,15 +1121,28 @@ export default function WorklistDetailsPage() {
     };
     const availablePayments = payments.filter(p => getEffectiveUnallocated(p) > 0);
 
-    // Derived financials
-    // Total Sales = sum of all B2B sales order amounts
+    // Derived financials — shared by the summary cards, Partner Analytics and Overview.
+    // Total Sales = sum of live (not deleted, not cancelled) sales order amounts
     // Amount Paid = sum of ALL received payments (linked or unlinked)
     // Outstanding  = Total Sales − Amount Paid
-    const computedTotalSales = salesOrders.reduce((s: number, so: any) =>
-        s + Number(so.grandTotal ?? so.netAmount ?? so.totalAmount ?? 0), 0);
-    const computedTotalPaid = payments.reduce((s: number, p: Payment) =>
-        s + Number(p.amount ?? 0), 0);
-    const computedOutstanding = Math.max(0, computedTotalSales - computedTotalPaid);
+    const {
+        liveOrders: liveSalesOrders,
+        totalSales: computedTotalSales,
+        totalPaid: computedTotalPaid,
+        outstanding: computedOutstanding,
+        averageOrderValue,
+    } = computeRetailerFinancials<any>(salesOrders, payments);
+    const lastOrderOn = latestOrderDate(liveSalesOrders);
+    const legacyUnpaidOrders = orders.filter(o => o.paymentStatus === 'Unpaid');
+    const legacyUnpaid = {
+        count: legacyUnpaidOrders.length,
+        amount: legacyUnpaidOrders.reduce((s, o) => s + (Number(o.amount) || 0), 0),
+    };
+    /** An Overview figure derived from sales orders, with loading and failure shown as such. */
+    const fromSalesOrders = (value: string) =>
+        ordersState === 'loading' ? <span style={{ color: 'var(--text-tertiary)' }}>{t('common.loading')}</span>
+            : ordersState === 'error' ? <span style={{ color: 'var(--danger)' }}>Couldn't load</span>
+                : value;
 
     // Product Sales aggregation — derived from displaySalesOrders (shared date filter)
     const productSalesData = (() => {
@@ -1502,7 +1524,7 @@ export default function WorklistDetailsPage() {
 
                 // Order trend: group salesOrders by month (last 6)
                 const monthMap: Record<string, number> = {};
-                salesOrders.forEach((so: any) => {
+                liveSalesOrders.forEach((so: any) => {
                     const d = so.createdAt?.toDate ? so.createdAt.toDate() : null;
                     if (!d) return;
                     const key = d.toLocaleDateString('en-IN', { month: 'short', year: '2-digit' });
@@ -1630,11 +1652,11 @@ export default function WorklistDetailsPage() {
                         {/* Stats grid (always visible) */}
                         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(105px, 1fr))', gap: '0.6rem', marginBottom: trendData.length > 0 ? '1.5rem' : 0 }}>
                             {[
-                                { label: 'Total Orders',    value: String(salesOrders.length),                                                                                                          color: 'var(--text-primary)' },
-                                { label: 'Avg Order Value', value: `₹${salesOrders.length > 0 ? Math.round(computedTotalSales / salesOrders.length).toLocaleString() : 0}`,                             color: 'var(--secondary)' },
+                                { label: 'Total Orders',    value: String(liveSalesOrders.length),                                                                                                          color: 'var(--text-primary)' },
+                                { label: 'Avg Order Value', value: `₹${averageOrderValue.toLocaleString()}`,                             color: 'var(--secondary)' },
                                 { label: 'Paid Amount',     value: `₹${computedTotalPaid.toLocaleString()}`,                                                                                            color: '#10b981' },
                                 { label: 'Outstanding',     value: `₹${computedOutstanding.toLocaleString()}`,                                                                                          color: computedOutstanding > 0 ? '#ef4444' : 'var(--text-tertiary)' },
-                                { label: 'Paid Orders',     value: String(salesOrders.filter((s: any) => s.paymentStatus === 'Paid').length),                                                           color: '#10b981' },
+                                { label: 'Paid Orders',     value: String(liveSalesOrders.filter((s: any) => s.paymentStatus === 'Paid').length),                                                           color: '#10b981' },
                             ].map(stat => (
                                 <div key={stat.label} style={{ background: 'var(--surface-raised)', borderRadius: '10px', padding: '0.55rem 0.75rem' }}>
                                     <div style={{ fontSize: '0.62rem', color: 'var(--text-tertiary)', textTransform: 'uppercase', letterSpacing: '0.05em', marginBottom: '0.15rem' }}>{stat.label}</div>
@@ -1733,7 +1755,7 @@ export default function WorklistDetailsPage() {
                                     <div>
                                         <div style={{ fontSize: '0.75rem', color: 'var(--text-tertiary)' }}>{t('worklist_details.last_contact')}</div>
                                         <div style={{ fontWeight: 500, fontSize: '1.125rem' }}>
-                                            {retailer.lastCalledAt ? new Date(retailer.lastCalledAt.seconds * 1000).toLocaleDateString() : t('common.not_available')}
+                                            {retailer.lastCalledAt ? formatOrderDate(new Date(retailer.lastCalledAt.seconds * 1000)) : t('common.not_available')}
                                         </div>
                                     </div>
                                 </div>
@@ -1742,7 +1764,7 @@ export default function WorklistDetailsPage() {
                                     <div>
                                         <div style={{ fontSize: '0.75rem', color: 'var(--text-tertiary)' }}>{t('worklist_details.last_order')}</div>
                                         <div style={{ fontWeight: 500, fontSize: '1.125rem' }}>
-                                            {retailer.lastOrderedAt ? new Date(retailer.lastOrderedAt.seconds * 1000).toLocaleDateString() : t('common.not_available')}
+                                            {fromSalesOrders(lastOrderOn ? formatOrderDate(lastOrderOn) : t('common.not_available'))}
                                         </div>
                                     </div>
                                 </div>
@@ -1764,7 +1786,7 @@ export default function WorklistDetailsPage() {
                                     <div>
                                         <div style={{ fontSize: '0.75rem', color: 'var(--text-tertiary)' }}>{t('dashboard.gross_revenue')}</div>
                                         <div style={{ fontWeight: 500, fontSize: '1.125rem' }}>
-                                            ₹{orders.reduce((sum, order) => sum + (Number(order.amount) || 0), 0).toLocaleString()}
+                                            {fromSalesOrders(`₹${computedTotalSales.toLocaleString()}`)}
                                         </div>
                                     </div>
                                 </div>
@@ -1773,7 +1795,7 @@ export default function WorklistDetailsPage() {
                                     <div>
                                         <div style={{ fontSize: '0.75rem', color: 'var(--text-tertiary)' }}>{t('worklist_details.average_order_value')}</div>
                                         <div style={{ fontWeight: 500, fontSize: '1.125rem' }}>
-                                            ₹{orders.length > 0 ? (orders.reduce((sum, order) => sum + (Number(order.amount) || 0), 0) / orders.length).toLocaleString() : 0}
+                                            {fromSalesOrders(`₹${averageOrderValue.toLocaleString()}`)}
                                         </div>
                                     </div>
                                 </div>
@@ -2239,13 +2261,22 @@ export default function WorklistDetailsPage() {
                             )}
                         </div>
 
-                        {/* Outstanding Invoice Modal */}
-                        {showOutstandingModal && retailer && (
-                            <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.6)', zIndex: 1000, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '1rem' }}>
-                                <div className="glass-panel" style={{ maxWidth: '700px', width: '100%', maxHeight: '90vh', overflowY: 'auto', borderRadius: '16px' }}>
-                                    <OutstandingInvoice retailer={retailer} onClose={() => setShowOutstandingModal(false)} />
+                        {/* Outstanding Invoice Modal — portalled to body so it centres on the viewport */}
+                        {showOutstandingModal && retailer && createPortal(
+                            <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.6)', zIndex: 9999, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '1rem' }}>
+                                <div className="glass-panel" style={{ maxWidth: '760px', width: '100%', maxHeight: '90vh', overflowY: 'auto', borderRadius: '16px' }}>
+                                    <OutstandingInvoice
+                                        retailer={retailer}
+                                        salesOrders={salesOrders}
+                                        payments={payments}
+                                        ordersState={ordersState}
+                                        paymentsState={paymentsState}
+                                        legacyUnpaid={legacyUnpaid}
+                                        onClose={() => setShowOutstandingModal(false)}
+                                    />
                                 </div>
-                            </div>
+                            </div>,
+                            document.body
                         )}
 
                         {/* Sales Orders Table */}
@@ -3259,7 +3290,7 @@ export default function WorklistDetailsPage() {
 
                         <div style={{ padding: '0.75rem', background: 'hsla(152,60%,40%,0.07)', borderRadius: '8px', border: '1px solid hsla(152,60%,40%,0.2)', fontSize: '0.8rem', color: 'var(--text-secondary)' }}>
                             <div style={{ fontWeight: 600, marginBottom: '0.25rem', color: 'var(--primary-light)' }}>Will include:</div>
-                            <div>• {salesOrders.length} invoice{salesOrders.length !== 1 ? 's' : ''} (Debit)</div>
+                            <div>• {liveSalesOrders.length} invoice{liveSalesOrders.length !== 1 ? 's' : ''} (Debit)</div>
                             <div>• {payments.length} payment{payments.length !== 1 ? 's' : ''} (Credit)</div>
                         </div>
 
